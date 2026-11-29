@@ -3,8 +3,8 @@ github.com/andybalholm/brotli v1.3.0/go.mod h1:rzTDkvFWvIrjDXZHkuS16NPggd91W3kUS
 github.com/dsnet/compress v0.0.2-0.20230904184137-39efe44ab707 h1:2tV76y6Q9BB+NEBasnqvs7e49aEBFI8ejC89PSnWH+4=
 github.com/dsnet/compress v0.0.2-0.20230904184137-39efe44ab707/go.mod h1:qssHWj60/X5sZFNxpG4HBPDHVqxNm4DfnCKgrbZOT+s=
 github.com/dsnet/golib v0.0.0-20171103203638-1ea166775780/go.mod h1:Lj+Z9rebOhdfkVLjJ8T6VcRQv3SXugXy999NBtR9aFY=
-github.com/go-gfx/gfx v0.42.1-0.20261129092831-cf3a4dd054a1 h1:zKSS7X8VaXtLv4e9z31lEf+eWG0CPC4B9Z68TcBCmns=
-github.com/go-gfx/gfx v0.42.1-0.20261129092831-cf3a4dd054a1/go.mod h1:nSDWko+TjrKBWz0uu4rPWLjKcv2q2kgHOEMao6fzPKU=
+github.com/go-gfx/gfx v0.42.1-0.20261129110435-b28ae2a7b683 h1:v5UHeYWOTd3zZ6bbQ8EULhmTdawo47DAuottR61VLUw=
+github.com/go-gfx/gfx v0.42.1-0.20261129110435-b28ae2a7b683/go.mod h1:nSDWko+TjrKBWz0uu4rPWLjKcv2q2kgHOEMao6fzPKU=
 github.com/go-images/jpeg v0.3.0 h1:i6CGNbN2YNEz8stBI0hXjN6UwVGwQ9zCh8LvFeD8fHg=
 github.com/go-images/jpeg v0.3.0/go.mod h1:3eUjtNscxUULLUH88DvMN8OKTq2C0/0AjubOjAHoHHk=
 github.com/go-images/jpeg2000 v0.14.0 h1:/nH3l5r95E7OkNZCfq7gmoDQvJzVAhmSw6rd2Ifk7jo=
@@ -15,8 +15,8 @@ github.com/go-opentype/opentype v0.22.0 h1:AWxuNf8g6F5lFZ6wrp0Z097yrNANbE0F4b+et
 github.com/go-opentype/opentype v0.22.0/go.mod h1:xzFnB0oUWXuU1AxQl0CgtQpV8iWY7f5/RRGc9diiBZs=
 github.com/go-pdfkit/pdffont v0.4.0 h1:3CV2HnmUGHiIYuZ5dJWRLKvi7hMHGWS1RjgNYkEZ0Gk=
 github.com/go-pdfkit/pdffont v0.4.0/go.mod h1:l7es3IPbKewQF+sSgPh/bQL18jSewoI0cMjttk7uPlc=
-github.com/go-pdfkit/reader v0.20.1-0.20261129085507-2fe1f734eac7 h1:oiDklWRyP3r1nxHtkPMzqII434tngCGzrG1RivKZC6Q=
-github.com/go-pdfkit/reader v0.20.1-0.20261129085507-2fe1f734eac7/go.mod h1:aNiWBqKC1okVwZejagS3vgE18gc3hTw2c5VCi1LN/Sw=
+github.com/go-pdfkit/reader v0.20.1-0.20261129111440-6224873b3676 h1:oAtDFPxYoP8FxR0Mi9tvjcNe8XbUZkLiEdigD2mo1OQ=
+github.com/go-pdfkit/reader v0.20.1-0.20261129111440-6224873b3676/go.mod h1:aNiWBqKC1okVwZejagS3vgE18gc3hTw2c5VCi1LN/Sw=
 github.com/go-simd/highway v0.0.14 h1:O3HPG00qgLGlrQyYBlMGyLYsuzZrqHA4+XNptPjV5gs=
 github.com/go-simd/highway v0.0.14/go.mod h1:t5XBPxqa10Lnj0frQS7Ur0JaN+/CckEmm5HXrqBDxXA=
 github.com/google/go-cmp v0.5.5/go.mod h1:v8dTdLbMG2kIc/vJvl+f65V22dbkXbowE6jgT/gNBxE=

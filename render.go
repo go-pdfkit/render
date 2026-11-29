@@ -210,7 +210,12 @@ func renderPageWith(d *reader.Document, i int, opt Options, mk func(*renderer) d
 	// that points at an object the file does not hold resolves to nothing
 	// rather than to an error, and a page with no content is a blank page —
 	// which is what this drew before and what other readers draw.
-	dec, _ := d.PageContentDecoded(i)
+	//
+	// The decoded content is bounded by the memory limit, not by the reader's own
+	// cap of 1 GiB: a few hundred bytes of Flate can name gigabytes of operators,
+	// and a page that needs more than the whole account for its text is refused
+	// while it inflates, not after.
+	dec, _ := d.PageContentDecodedLimit(i, opt.maxBytes(int64(w)*int64(h)))
 	if len(dec.Data) == 0 && dec.Cause != nil {
 		return nil, nil, dec.Cause
 	}

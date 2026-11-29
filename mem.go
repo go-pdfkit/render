@@ -98,6 +98,18 @@ func (r *renderer) unreserve(n int64) {
 	}
 }
 
+// room is what the account has left, for a decoder that can stop while it
+// works. Zero means no limit, which is what the reader reads it as too.
+func (r *renderer) room() int64 {
+	if r.mem.limit <= 0 {
+		return 0
+	}
+	if left := r.mem.limit - r.mem.used; left > 0 {
+		return left
+	}
+	return 1
+}
+
 // pageBytes is what an allocation of bytesPerPixel for every pixel of the page
 // costs, in the int64 it cannot overflow.
 func (r *renderer) pageBytes(bytesPerPixel int64) int64 {

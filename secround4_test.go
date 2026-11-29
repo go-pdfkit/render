@@ -4,7 +4,10 @@ package render
 // found something a content stream could size and nothing bounded.
 
 import (
+	"bytes"
+	"compress/zlib"
 	"errors"
+	"runtime"
 	"runtime/debug"
 	"testing"
 	"time"
@@ -147,5 +150,85 @@ func TestSecR4OutlinerRecoversFromAPanic(t *testing.T) {
 	}
 	if segs, ok := (&GlyphFont{}).Outline(65); ok || segs != nil {
 		t.Error("Outline claims a glyph from a font that holds nothing")
+	}
+}
+
+// flatePage is a page whose content is the Flate stream of body and whose
+// resources hold what build puts there.
+func flatePage(t *testing.T, body []byte, build func(w *reader.Writer) reader.Dict) *reader.Document {
+	t.Helper()
+	var z bytes.Buffer
+	zw := zlib.NewWriter(&z)
+	zw.Write(body)
+	zw.Close()
+	w := reader.NewWriter("1.7")
+	pagesRef := w.Reserve()
+	resources := reader.Dict{}
+	if build != nil {
+		resources = build(w)
+	}
+	page := w.Add(reader.Dict{
+		"Type": reader.Name("Page"), "Parent": pagesRef,
+		"MediaBox":  reader.Array{reader.Integer(0), reader.Integer(0), reader.Integer(100), reader.Integer(100)},
+		"Contents":  w.Add(&reader.Stream{Dict: reader.Dict{"Filter": reader.Name("FlateDecode")}, Raw: z.Bytes()}),
+		"Resources": resources,
+	})
+	w.Put(pagesRef, reader.Dict{"Type": reader.Name("Pages"),
+		"Kids": reader.Array{page}, "Count": reader.Integer(1)})
+	root := w.Add(reader.Dict{"Type": reader.Name("Catalog"), "Pages": pagesRef})
+	out, err := w.Finish(reader.Dict{"Root": root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := reader.Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// allocated is what drawing d allocated in all, in bytes.
+func allocated(t *testing.T, d *reader.Document) (uint64, *renderer) {
+	t.Helper()
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	r, _ := sr4Draw(t, d)
+	runtime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc, r
+}
+
+// A page whose content inflates to 64 MiB, drawn under a 1 MiB account, is cut
+// short while it inflates: the decoded bytes are never materialised in full, and
+// no more operations run than the account had room to hold.
+func TestSecR4PageContentIsBoundedWhileItInflates(t *testing.T) {
+	body := bytes.Repeat([]byte("q Q\n"), 16<<20)
+	d := flatePage(t, body, nil)
+	got, r := allocated(t, d)
+	if got > 24<<20 {
+		t.Errorf("drawing allocated %d MiB for an account of 1 MiB", got>>20)
+	}
+	// A page whose content passes the account is refused outright (r is nil) or
+	// drawn as far as the account held.
+	if r != nil && r.ops > (1<<20)/4 {
+		t.Errorf("%d operations ran, more than 1 MiB of content holds", r.ops)
+	}
+}
+
+// An image whose /Width and /Height are one pixel and whose stream inflates to
+// 64 MiB is bounded the same way.
+func TestSecR4ImageStreamIsBoundedWhileItInflates(t *testing.T) {
+	var z bytes.Buffer
+	zw := zlib.NewWriter(&z)
+	zw.Write(make([]byte, 64<<20))
+	zw.Close()
+	d := shadedPage(t, "q 100 0 0 100 0 0 cm /Im1 Do Q", func(w *reader.Writer) reader.Dict {
+		im := sr4Image(1, 1, "DeviceGray", 1, reader.Dict{"Filter": reader.Name("FlateDecode")})
+		im.Raw = z.Bytes()
+		return reader.Dict{"XObject": reader.Dict{"Im1": w.Add(im)}}
+	})
+	got, _ := allocated(t, d)
+	if got > 24<<20 {
+		t.Errorf("drawing allocated %d MiB for an account of 1 MiB", got>>20)
 	}
 }

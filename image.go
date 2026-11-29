@@ -300,7 +300,11 @@ func (r *renderer) decodeBase(dict reader.Dict, raw []byte, resources reader.Dic
 	// An image whose filter chain broke part way gives the rows it managed,
 	// which is what a viewer shows for a truncated scan. Bytes no filter
 	// decoded are in a field this cannot reach.
-	dec := reader.DecodeRecovering(dict, raw, r.doc.Resolver())
+	//
+	// The filter chain is stopped by what the account has left, so a stream that
+	// inflates past it ends while it inflates and not after it has been held in
+	// full.
+	dec := reader.DecodeRecoveringLimit(dict, raw, r.doc.Resolver(), r.room())
 	data, imageFilter := dec.Data, dec.Image
 	if len(data) == 0 {
 		return nil

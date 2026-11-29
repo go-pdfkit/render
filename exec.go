@@ -60,8 +60,14 @@ func (r *renderer) run(content []byte, resources reader.Dict, from gstate) {
 	var isRect bool
 	segments := 0
 
-	ops, _ := reader.Operations(content)
-	for _, op := range ops {
+	// One operation at a time: tokenising the whole stream first would hold every
+	// operation of a stream the page may stop reading after the first.
+	scan := reader.NewContentScanner(content)
+	for {
+		op, more := scan.Next()
+		if !more {
+			break
+		}
 		if r.ops++; r.ops > maxOperations {
 			return
 		}

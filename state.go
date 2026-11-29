@@ -643,7 +643,9 @@ func (r *renderer) narrow(g *gstate, cov []float64, ox, oy, w, h int, ok bool) {
 // instead of Data rather than beside it, so this reads Data and cannot reach
 // them. That is a type doing the work, not a flag anyone has to remember.
 func (r *renderer) salvaged(stream *reader.Stream) ([]byte, reader.Name, error) {
-	dec := r.doc.DecodeStreamRecovering(stream)
+	// Bounded by what the account has left, so a form that inflates past it stops
+	// while it inflates: what it produces is never more than the account holds.
+	dec := r.doc.DecodeStreamRecoveringLimit(stream, r.room())
 	if len(dec.Data) == 0 && dec.Cause != nil {
 		return nil, "", dec.Cause
 	}
