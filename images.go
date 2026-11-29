@@ -418,10 +418,8 @@ func (r *renderer) imagesDrawn(content []byte, res reader.Dict, depth int) []Ima
 			// look into, and nothing different from an empty form.
 			c, _, held, err := r.salvagedHeld(st)
 			if err != nil {
-				if r.mem.over && r.refused == nil {
-					r.refused = ErrTooMuchToDecode
-					return out
-				}
+				// A form past the account sets mem.over, which ends the page below
+				// as ErrTooMuchToDecode, and every later reservation is refused.
 				continue
 			}
 			out = append(out, r.imagesDrawn(c, inner, depth+1)...)
