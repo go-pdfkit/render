@@ -45,6 +45,69 @@ func TestTheClockIsReadByCostNotByOperationCount(t *testing.T) {
 	}
 }
 
+// clockReads counts how often drawing the page reads the clock, under a budget
+// an hour long so that nothing ever runs out and only the cadence is measured.
+func clockReads(t *testing.T, d *reader.Document, scale float64) int {
+	t.Helper()
+	defer func(f func() time.Time) { clock = f }(clock)
+	at := time.Unix(1000, 0)
+	reads := 0
+	clock = func() time.Time { reads++; at = at.Add(time.Nanosecond); return at }
+	if _, err := Page(d, 1, Options{Scale: scale, MaxDuration: time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	return reads
+}
+
+// An image and a gradient are drawn pixel by pixel outside paint, so each has
+// to charge for what it draws or a page of them is read by operation count
+// alone again.
+func TestImagesAndShadingsChargeTheClockToo(t *testing.T) {
+	img := pageWithImage(t, reader.Dict{
+		"Width": reader.Integer(1), "Height": reader.Integer(1),
+		"BitsPerComponent": reader.Integer(8), "ColorSpace": reader.Name("DeviceRGB"),
+	}, []byte{255, 0, 0}, "")
+	if small, big := clockReads(t, img, 1), clockReads(t, img, 20); big-small < 2 {
+		t.Errorf("a 400x400 image read the clock %d times against %d for a 20x20 one", big, small)
+	}
+	sh := shadedPage(t, "/S1 sh", func(w *reader.Writer) reader.Dict {
+		return reader.Dict{"Shading": reader.Dict{"S1": w.Add(reader.Dict{
+			"ShadingType": reader.Integer(2), "ColorSpace": reader.Name("DeviceRGB"),
+			"Coords":   nums(0, 0, 100, 0),
+			"Function": rampFunction(w),
+			"Extend":   reader.Array{reader.Bool(true), reader.Bool(true)},
+		})}}
+	})
+	if small, big := clockReads(t, sh, 1), clockReads(t, sh, 10); big-small < 8 {
+		t.Errorf("a 1000x1000 shading read the clock %d times against %d for a 100x100 one", big, small)
+	}
+}
+
+func TestChargeReadsTheClockOnlyOncePerBatchOfPixels(t *testing.T) {
+	defer func(f func() time.Time) { clock = f }(clock)
+	reads := 0
+	clock = func() time.Time { reads++; return time.Unix(1, 0) }
+
+	// No deadline: the pixels are not even counted.
+	free := &renderer{}
+	free.charge(10 * costCheckEvery)
+	if free.work != 0 || reads != 0 {
+		t.Fatalf("with no deadline work=%d reads=%d", free.work, reads)
+	}
+
+	r := &renderer{deadline: time.Unix(5, 0)}
+	for i := 0; i < costCheckEvery-1; i++ {
+		r.charge(1)
+	}
+	if reads != 0 {
+		t.Fatalf("the clock was read %d times before %d pixels had been drawn", reads, costCheckEvery)
+	}
+	r.charge(1)
+	if reads != 1 || r.work != 0 {
+		t.Fatalf("after %d pixels: reads=%d work=%d, want 1 and 0", costCheckEvery, reads, r.work)
+	}
+}
+
 func TestChargeIgnoresNegativeAndHugeCosts(t *testing.T) {
 	r := &renderer{deadline: time.Unix(5, 0)}
 	defer func(f func() time.Time) { clock = f }(clock)
