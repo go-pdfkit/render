@@ -225,6 +225,9 @@ type renderer struct {
 	// beside drawing a line.
 	deadline time.Time
 	checked  int
+	// work is how many pixels have been drawn since the clock was last looked
+	// at; see charge.
+	work int
 	// ranOut records that the time passed, so that what comes back can say
 	// the page is unfinished rather than pretend it is done.
 	ranOut bool
@@ -275,6 +278,34 @@ func (r *renderer) overrun() bool {
 	return r.late()
 }
 
+// costCheckEvery is how many pixels of drawing pass between looks at the
+// clock. Counting operations alone lets a page of a few hundred full-page
+// fills run far past its budget, since each fill is worth thousands of simple
+// operations; counting pixels makes the overshoot a bounded amount of drawing
+// (about this many pixels), whatever the operations are.
+const costCheckEvery = 1 << 16
+
+// charge records that n pixels are about to be drawn, looks at the clock once
+// enough have been, and says whether the page has run out, in which case the
+// caller must draw nothing more. n is clamped so that one huge request cannot
+// overflow the counter.
+func (r *renderer) charge(n int) bool {
+	if r.deadline.IsZero() {
+		return false
+	}
+	if r.ranOut {
+		return true
+	}
+	if n < 0 {
+		n = 0
+	}
+	if r.work += min(n, 1<<30); r.work < costCheckEvery {
+		return false
+	}
+	r.work = 0
+	return r.late()
+}
+
 // clock is the time source of the deadline; a test replaces it so that a
 // budget is tested without waiting on, or depending on, the machine's clock.
 var clock = time.Now
@@ -302,6 +333,9 @@ const maxOperations = 1 << 22
 // paint puts one coverage grid on the page in one colour, through the clip.
 func (r *renderer) paint(g *gstate, cov []float64, ox, oy, w, h int, c color.RGBA, alpha float64) {
 	if len(cov) == 0 || alpha <= 0 {
+		return
+	}
+	if r.charge(w * h) {
 		return
 	}
 	if alpha < 1 || g.clip != nil || g.softMask != nil {

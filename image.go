@@ -76,6 +76,9 @@ func (r *renderer) drawImage(g *gstate, s *sampled) {
 	}
 	box := unitSquareBounds(g.ctm, r.img.W, r.img.H)
 	for y := box.Min.Y; y < box.Max.Y; y++ {
+		if r.charge(box.Dx()) {
+			return
+		}
 		for x := box.Min.X; x < box.Max.X; x++ {
 			// The middle of the device pixel, in the image's own coordinates.
 			p := inv.TransformPoint(geometry.Point{X: float64(x) + 0.5, Y: float64(y) + 0.5})

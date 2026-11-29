@@ -103,6 +103,9 @@ func (r *renderer) paintShading(g *gstate, sh *shading, m geometry.Matrix, cov [
 		drawn = sh.mesh.rasterise(m, ox, oy, w, h)
 	}
 	for y := 0; y < h; y++ {
+		if r.charge(w) {
+			return
+		}
 		for x := 0; x < w; x++ {
 			a := cov[y*w+x] * alpha
 			if g.clip != nil {
