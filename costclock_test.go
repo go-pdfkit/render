@@ -81,6 +81,26 @@ func TestImagesAndShadingsChargeTheClockToo(t *testing.T) {
 	if small, big := clockReads(t, sh, 1), clockReads(t, sh, 10); big-small < 8 {
 		t.Errorf("a 1000x1000 shading read the clock %d times against %d for a 100x100 one", big, small)
 	}
+	// And when the budget does run out in the middle of one, the rest of the
+	// picture is not drawn: the clock here jumps an hour per reading.
+	for name, doc := range map[string]*reader.Document{"image": img, "shading": sh} {
+		scale := 20.0
+		if name == "shading" {
+			scale = 10
+		}
+		func() {
+			defer func(f func() time.Time) { clock = f }(clock)
+			at := time.Unix(1000, 0)
+			reads := 0
+			clock = func() time.Time { reads++; at = at.Add(time.Hour); return at }
+			if _, err := Page(doc, 1, Options{Scale: scale, MaxDuration: time.Minute}); !errors.Is(err, ErrTimedOut) {
+				t.Errorf("a large %s past its budget came back with %v", name, err)
+			}
+			if reads > 4 {
+				t.Errorf("a large %s kept reading the clock %d times after the budget was gone", name, reads)
+			}
+		}()
+	}
 }
 
 func TestChargeReadsTheClockOnlyOncePerBatchOfPixels(t *testing.T) {
@@ -112,11 +132,13 @@ func TestChargeIgnoresNegativeAndHugeCosts(t *testing.T) {
 	r := &renderer{deadline: time.Unix(5, 0)}
 	defer func(f func() time.Time) { clock = f }(clock)
 	clock = func() time.Time { return time.Unix(1, 0) }
-	if r.charge(-1 << 40) {
+	// Largest int of the platform, so that this compiles on 32-bit as well.
+	huge := int(^uint(0) >> 1)
+	if r.charge(-huge) {
 		t.Fatal("a negative cost ran the page out")
 	}
 	for i := 0; i < 8; i++ {
-		r.charge(1 << 62)
+		r.charge(huge)
 	}
 	if r.work < 0 {
 		t.Fatalf("the work counter overflowed to %d", r.work)
