@@ -257,7 +257,7 @@ func (r *renderer) tile(g *gstate, p *pattern, m geometry.Matrix, cov []float64,
 		return
 	}
 	// The tile range and its product are judged as floats, BEFORE anything
-	// becomes an int: the extents come from the file (ISO 32000-2 8.7.3.1,
+	// becomes an int: the extents come from the file (ISO 32000-1:2008 8.7.3.1,
 	// XStep, YStep, BBox and Matrix are all the file's numbers), and the
 	// product of two ints that each fit can wrap past maxTiles to a small or
 	// negative count. A NaN or an infinity fails every comparison below, so it
@@ -269,6 +269,16 @@ func (r *renderer) tile(g *gstate, p *pattern, m geometry.Matrix, cov []float64,
 	nx, ny := fi1-fi0+1, fj1-fj0+1
 	if !(nx >= 1 && ny >= 1 && nx*ny <= maxTiles) {
 		return
+	}
+	// The COUNT is bounded above, but where the run starts is not: two numbers
+	// of 1e30 differ by zero in a float64, so a count of one can sit anywhere,
+	// and converting a float outside the range of an int is not defined in Go
+	// (and on a 32-bit build wraps). Every index must fit an int32.
+	const maxTileIndex = 1 << 30
+	for _, f := range [...]float64{fi0, fi1, fj0, fj1} {
+		if !(f >= -maxTileIndex && f <= maxTileIndex) {
+			return
+		}
 	}
 	i0, i1, j0, j1 := int(fi0), int(fi1), int(fj0), int(fj1)
 	// Everything the tiles draw goes through the shape being filled, so the
@@ -318,6 +328,9 @@ func (r *renderer) tile(g *gstate, p *pattern, m geometry.Matrix, cov []float64,
 			cell := inner.clone()
 			cell.ctm = m.Mul(geometry.Matrix{Xx: 1, Yy: 1,
 				X0: float64(i) * xstep, Y0: float64(j) * ystep})
+			// ISO 32000-1:2008 8.7.3.1, Table 75: the /BBox "shall be used to
+			// clip the pattern cell", or one tile's overhang lands on its neighbour's.
+			r.clipToBox(&cell, [4]float64{p.bbox[0], p.bbox[1], p.bbox[2], p.bbox[3]})
 			r.run(p.content, p.resources, cell)
 		}
 	}
