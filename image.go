@@ -999,7 +999,12 @@ func (r *renderer) applyTransparency(s *sampled, dict reader.Dict, resources rea
 // applySoftMask reads a grey image whose levels say how much of each pixel
 // shows.
 func (r *renderer) applySoftMask(s *sampled, stream *reader.Stream, resources reader.Dict) bool {
-	mask := r.decodeImage(stream.Dict, stream.Raw, resources)
+	// decodeBase and not decodeImage: a mask's own /SMask and /Mask are never
+	// read. ISO 32000-1:2008 11.6.5.3, Table 145, says of a soft-mask image
+	// dictionary "Mask: shall be absent" and "SMask: shall be absent". Reading them
+	// anyway followed a picture that names itself, or a pair that name each
+	// other, until the goroutine stack was gone -- which Go cannot recover from.
+	mask := r.decodeBase(stream.Dict, stream.Raw, resources)
 	if mask == nil {
 		return false
 	}
@@ -1026,7 +1031,8 @@ func (r *renderer) applySoftMask(s *sampled, stream *reader.Stream, resources re
 // Asked which half of a two-colour page a mask of eight 0 bits and eight 1 bits
 // paints, poppler answers the 0 half.
 func (r *renderer) applyStencilMask(s *sampled, stream *reader.Stream, resources reader.Dict) bool {
-	mask := r.decodeImage(stream.Dict, stream.Raw, resources)
+	// decodeBase, for the reason applySoftMask gives.
+	mask := r.decodeBase(stream.Dict, stream.Raw, resources)
 	if mask == nil {
 		return false
 	}

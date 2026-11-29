@@ -31,7 +31,16 @@ func NewOutliner(d *reader.Document) *Outliner {
 // Font reads the font a /Font resource entry stands for: an indirect
 // reference or the dictionary itself. The same reference gives the same font,
 // read once. ok is false when the entry is not a font dictionary.
-func (o *Outliner) Font(entry reader.Object) (*GlyphFont, bool) {
+func (o *Outliner) Font(entry reader.Object) (gf *GlyphFont, ok bool) {
+	// Reading a font parses a font program out of somebody else's file. Page
+	// turns a panic there into ErrInternal; a method handed back to a caller
+	// that rewrites documents has no such entry point, so it answers "not a
+	// font" instead of taking the caller's process with it.
+	defer func() {
+		if recover() != nil {
+			gf, ok = nil, false
+		}
+	}()
 	if ref, isRef := entry.(reader.Ref); isRef {
 		if f, hit := o.r.fonts[ref.Num]; hit {
 			return &GlyphFont{f, o.r.doc}, true
@@ -113,7 +122,14 @@ func (g *GlyphFont) Embolden() bool { return g.f.embolden }
 // none (a code it does not carry, a font program that cannot be read, a
 // Type 3 font). A stand-in for an italic is leaned here as it is drawn. The
 // slice is shared: it must not be written to.
-func (g *GlyphFont) Outline(code int) ([]GlyphSeg, bool) {
+func (g *GlyphFont) Outline(code int) (out []GlyphSeg, found bool) {
+	// A font program is parsed on the first glyph asked of it: see Font for why
+	// a panic is an answer here and not a crash.
+	defer func() {
+		if recover() != nil {
+			out, found = nil, false
+		}
+	}()
 	// A Type 3 font has no face, so glyph says no for it.
 	segs, ok := g.f.glyph(code)
 	if !ok || len(segs) == 0 {
@@ -130,7 +146,7 @@ func (g *GlyphFont) Outline(code int) ([]GlyphSeg, bool) {
 	if g.f.slant {
 		lean = fauxSlant
 	}
-	out := make([]GlyphSeg, 0, len(segs))
+	out = make([]GlyphSeg, 0, len(segs))
 	pt := func(x, y float64) [2]float64 { return [2]float64{(x + lean*y) * inv, y * inv} }
 	for _, s := range segs {
 		switch s.Op {
