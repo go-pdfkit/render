@@ -242,3 +242,4 @@ jobs:
       # The committed corpus runs as ordinary tests above; this lane looks for
       # new inputs that break the memory and time bounds.
       - run: go test -fuzz '^FuzzPageBounded$' -fuzztime 60s .
+      - run: go test -fuzz '^FuzzPageResources$' -fuzztime 60s .

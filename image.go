@@ -300,16 +300,26 @@ func (r *renderer) decodeBase(dict reader.Dict, raw []byte, resources reader.Dic
 	// An image whose filter chain broke part way gives the rows it managed,
 	// which is what a viewer shows for a truncated scan. Bytes no filter
 	// decoded are in a field this cannot reach.
-	dec := reader.DecodeRecovering(dict, raw, r.doc.Resolver())
+	//
+	// The filter chain is stopped by what the account has left, so a stream that
+	// inflates past it ends while it inflates and not after it has been held in
+	// full.
+	dec := reader.DecodeRecoveringLimit(dict, raw, r.doc.Resolver(), r.room())
 	data, imageFilter := dec.Data, dec.Image
 	if len(data) == 0 {
+		return nil
+	}
+	// What the filters produced is held until the picture is on the page, and is
+	// charged for that: a Flate stream is a few hundred bytes of file and
+	// whatever the limit allows of decoded data.
+	if !r.hold(int64(len(data))) {
 		return nil
 	}
 	if imageFilter == "JBIG2Decode" {
 		// Decoded here rather than in the switch below because a JBIG2 stream
 		// is far more often a stencil than an image, and a stencil never
 		// reaches that switch.
-		if data = r.decodeJBIG2(dict, data, w, h); data == nil {
+		if data = r.decodeJBIG2(dict, data, w, h); data == nil || !r.hold(int64(len(data))) {
 			return nil
 		}
 		imageFilter = ""
@@ -358,6 +368,9 @@ func (r *renderer) stencil(dict reader.Dict, data []byte, w, h int) *sampled {
 		if v, ok := reader.ToFloat(resolve(r.doc, arr[0])); ok && v == 1 {
 			invert = true
 		}
+	}
+	if !r.hold(int64(w) * int64(h) * 4) {
+		return nil
 	}
 	out := &sampled{w: w, h: h, pix: make([]uint8, w*h*4)}
 	rowBytes := (w + 7) / 8
@@ -414,7 +427,7 @@ func (r *renderer) samples(dict reader.Dict, data []byte, w, h int, resources re
 	if packed {
 		cost = 1
 	}
-	if int64(w)*int64(h)*cost > maxImageBytes {
+	if int64(w)*int64(h)*cost > maxImageBytes || !r.hold(int64(w)*int64(h)*cost) {
 		return nil
 	}
 	if memo {
@@ -538,7 +551,7 @@ func (r *renderer) decodeJPEG(dict reader.Dict, data []byte, w, h int, resources
 	cw, ch := jpegSize(data)
 	// A JPEG decodes to colour whatever it holds, and 24 against maxDecodeBytes
 	// is the bound it had when that bound was written in pixels.
-	if !r.affordDecoded(cw, ch, w*h, decodeCostOther) {
+	if !r.affordDecoded(cw, ch, w*h, decodeCostOther) || !r.holdDecoded(cw, ch, decodedHeldPerPixel) {
 		return nil
 	}
 	img, err := jpegDecode(data)
@@ -722,11 +735,11 @@ func passesSamplesThrough(sp *space) bool {
 // primaries, not through raster.FromImage's (1-c)(1-k).
 func (r *renderer) decodeJPX(data []byte, w, h int) *sampled {
 	cw, ch, grey := jpxSize(data)
-	cost := decodeCostOther
+	cost, held := decodeCostOther, int64(decodedHeldPerPixel)
 	if grey {
-		cost = decodeCostGrey
+		cost, held = decodeCostGrey, decodedHeldGrey
 	}
-	if !r.affordDecoded(cw, ch, w*h, cost) {
+	if !r.affordDecoded(cw, ch, w*h, cost) || !r.holdDecoded(cw, ch, held) {
 		return nil
 	}
 	img, err := jpxDecode(data)
@@ -869,6 +882,27 @@ func (r *renderer) affordDecoded(cw, ch, charged, bytesPerPixel int) bool {
 	// maxImagesPixels, so this fits an int on every build.
 	r.budget -= int(extra)
 	return true
+}
+
+// decodedHeldPerPixel is what a codec's picture is reserved at, a pixel: up to
+// four bytes in the codec's own grid and up to four more in the sampled copy a
+// colour space or a CMYK conversion makes of it.
+const decodedHeldPerPixel = 8
+
+// decodedHeldGrey is the same for a codestream of ONE component, which comes
+// back as one byte a pixel and is adopted as it is (see adoptedGrey): one more
+// for the codec's grid and one for the pixels kept would be a mistake only in
+// the generous direction.
+const decodedHeldGrey = 2
+
+// holdDecoded reserves what a codec will hold for a picture of cw by ch, as the
+// CODEC's header says and not as the dictionary does: image/jpeg allocates for
+// the frame header's size, and the dictionary's is whatever the file wrote. A
+// header that could not be read has no size, and reserves nothing, since the
+// decoder will refuse it before it allocates. cw and ch are bounded by
+// affordDecoded, which runs first, so the product fits.
+func (r *renderer) holdDecoded(cw, ch int, perPixel int64) bool {
+	return r.hold(int64(max(cw, 0)) * int64(max(ch, 0)) * perPixel)
 }
 
 // jpegSize is how large a JPEG says it is, read from its header alone. It is

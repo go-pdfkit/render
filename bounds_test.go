@@ -520,13 +520,15 @@ func TestAPicturesMaskIsReservedToo(t *testing.T) {
 	if !errors.Is(err, ErrTooLarge) {
 		t.Errorf("err = %v: the picture is 2 bytes and its mask 2 more, which 3 does not hold (peak %d)", err, r.mem.peak)
 	}
-	// A picture with a mask is decoded four bytes to the pixel, so it is 8 bytes
-	// and its mask 8 more: 12 holds the picture and not the pair, 16 holds both.
-	if _, err = drawBounded(t, "/I Do", build, Options{MaxBytes: 12}); !errors.Is(err, ErrTooLarge) {
-		t.Errorf("err = %v: the picture and its mask are 16 bytes, which 12 does not hold", err)
+	// Each is charged at its own size, as it is made: a picture with a mask is
+	// held four bytes to the pixel (2 of data and 8 of pixels), and the mask,
+	// which has none of its own, one byte to the pixel (2 of data and 2 of
+	// pixels): 14 holds the pair and 13 does not.
+	if _, err = drawBounded(t, "/I Do", build, Options{MaxBytes: 13}); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("err = %v: the picture and its mask are 14 bytes, which 13 does not hold", err)
 	}
-	if r, err = drawBounded(t, "/I Do", build, Options{MaxBytes: 16}); err != nil || r.mem.peak != 16 {
-		t.Errorf("err = %v, peak %d: 16 holds the picture and its mask", err, r.mem.peak)
+	if r, err = drawBounded(t, "/I Do", build, Options{MaxBytes: 14}); err != nil || r.mem.peak != 14 {
+		t.Errorf("err = %v, peak %d: 14 holds the picture and its mask", err, r.mem.peak)
 	}
 }
 
