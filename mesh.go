@@ -283,33 +283,51 @@ func (m *meshRaster) at(x, y int) (color.RGBA, bool) {
 // rasterise draws every triangle of the mesh into a patch of device pixels.
 // Neighbouring triangles agree along the edge they share, so where two of them
 // both claim a pixel it does not matter which one wins.
-func (m *mesh) rasterise(t geometry.Matrix, ox, oy, w, h int) *meshRaster {
+//
+// charge is told how many pixels each triangle is about to cost, one pixel
+// for a triangle that costs none, and answers true once the page has run out of
+// time, at which point the rest of the mesh is not drawn. It may be nil.
+func (m *mesh) rasterise(t geometry.Matrix, ox, oy, w, h int, charge func(int) bool) *meshRaster {
 	out := &meshRaster{ox: ox, oy: oy, w: w, h: h, col: make([]color.RGBA, w*h)}
 	for i := range m.triangles {
-		out.draw(&m.triangles[i], t)
+		if out.draw(&m.triangles[i], t, charge) {
+			break
+		}
 	}
 	return out
 }
 
 // draw puts one triangle down, taking each pixel's colour from where it sits
-// between the three corners.
-func (r *meshRaster) draw(t *triangle, m geometry.Matrix) {
+// between the three corners, and says whether the page ran out of time. A
+// triangle is charged for the pixels it reaches BEFORE it is walked, so that one
+// of them cannot spend more than its share of the page's time.
+func (r *meshRaster) draw(t *triangle, m geometry.Matrix, charge func(int) bool) bool {
 	var px, py [3]float64
 	for i := 0; i < 3; i++ {
 		p := m.TransformPoint(geometry.Point{X: t.x[i], Y: t.y[i]})
 		if math.IsNaN(p.X) || math.IsNaN(p.Y) || math.IsInf(p.X, 0) || math.IsInf(p.Y, 0) {
-			return
+			return false
 		}
 		px[i], py[i] = p.X, p.Y
 	}
 	area := (px[1]-px[0])*(py[2]-py[0]) - (px[2]-px[0])*(py[1]-py[0])
 	if area == 0 {
-		return // a triangle with no inside covers nothing
+		return false // a triangle with no inside covers nothing
 	}
-	loX := max(r.ox, int(math.Floor(min3(px))))
-	hiX := min(r.ox+r.w, int(math.Ceil(max3(px)))+1)
-	loY := max(r.oy, int(math.Floor(min3(py))))
-	hiY := min(r.oy+r.h, int(math.Ceil(max3(py)))+1)
+	// The corners are clamped as floats to the patch before they become ints.
+	within := func(f float64, from, to int) int {
+		return int(math.Max(float64(from), math.Min(float64(to), f)))
+	}
+	loX := within(math.Floor(min3(px)), r.ox, r.ox+r.w)
+	hiX := within(math.Ceil(max3(px))+1, r.ox, r.ox+r.w)
+	loY := within(math.Floor(min3(py)), r.oy, r.oy+r.h)
+	hiY := within(math.Ceil(max3(py))+1, r.oy, r.oy+r.h)
+	if loX >= hiX || loY >= hiY {
+		return false
+	}
+	if charge != nil && charge((hiX-loX)*(hiY-loY)) {
+		return true
+	}
 	// A pixel exactly on a shared edge belongs to both triangles that meet
 	// there; letting it in on both sides is what keeps a seam from showing.
 	const inside = -1e-9
@@ -325,6 +343,7 @@ func (r *meshRaster) draw(t *triangle, m geometry.Matrix) {
 			r.col[(y-r.oy)*r.w+(x-r.ox)] = mixThree(t.c, w0, w1, w2)
 		}
 	}
+	return false
 }
 
 // mixThree is the colour a point takes from the three corners around it.

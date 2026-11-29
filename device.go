@@ -163,14 +163,33 @@ type rasterDevice struct{ r *renderer }
 
 func (d rasterDevice) fillPath(g *gstate, p *userPath, m geometry.Matrix, rule vector.FillRule, resources reader.Dict) {
 	r := d.r
+	if r.chargePath(p) {
+		return
+	}
 	cov, ox, oy, w, h, ok := r.rz.Fill(p.device(m), rule, r.img.W, r.img.H)
 	if ok {
 		r.paintCoverage(g, g.fillPattern, cov, ox, oy, w, h, g.fill, g.fillAlpha, resources)
 	}
 }
 
+// pathCost is how many pixels of drawing one segment of a path is counted as:
+// rasterising it is work the pixels it ends up painting do not show, since a
+// path of a million segments may paint one pixel.
+const pathCost = 64
+
+// chargePath records the cost of rasterising a path, before it is rasterised,
+// and says whether the page has run out of time. The rasteriser itself, in
+// go-gfx/gfx, is not interruptible; this is what keeps the number of paths it is
+// asked for inside the budget.
+func (r *renderer) chargePath(p *userPath) bool {
+	return r.charge(len(p.segs) * pathCost)
+}
+
 func (d rasterDevice) strokePath(g *gstate, p *userPath, m geometry.Matrix, resources reader.Dict) {
 	r := d.r
+	if r.chargePath(p) {
+		return
+	}
 	cov, ox, oy, w, h, ok := r.rz.StrokeWith(p.device(m), r.strokeStyle(g), r.img.W, r.img.H)
 	if ok {
 		r.paintCoverage(g, g.strokePattern, cov, ox, oy, w, h, g.stroke, g.strokeAlpha, resources)
@@ -230,6 +249,9 @@ func (d rasterDevice) beginGroup(g *gstate, ctm geometry.Matrix, box [4]float64,
 	// Only the part of the page the form's own box can reach is kept and put
 	// back, since that is as far as anything inside it can draw.
 	w, h := region.Dx(), region.Dy()
+	if r.charge(w * h) {
+		return false
+	}
 	before := make([]uint8, w*h*4)
 	for y := 0; y < h; y++ {
 		from := ((region.Min.Y+y)*r.img.W + region.Min.X) * 4
@@ -254,6 +276,12 @@ func (d rasterDevice) endGroup(g *gstate) {
 	region, before, covered, wasPainted := grp.region, grp.before, grp.covered, grp.wasPainted
 	w, h := region.Dx(), region.Dy()
 	for y := 0; y < h; y++ {
+		// Composing the group costs a row of pixels a row. When the time is
+		// gone the rest is left as the group drew it: the page is unfinished
+		// and says so.
+		if r.charge(w) {
+			return
+		}
 		for x := 0; x < w; x++ {
 			px, py := region.Min.X+x, region.Min.Y+y
 			i := py*r.img.W + px

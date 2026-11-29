@@ -100,7 +100,7 @@ func (r *renderer) paintShading(g *gstate, sh *shading, m geometry.Matrix, cov [
 	}
 	var drawn *meshRaster
 	if sh.mesh != nil {
-		drawn = sh.mesh.rasterise(m, ox, oy, w, h)
+		drawn = sh.mesh.rasterise(m, ox, oy, w, h, r.charge)
 	}
 	for y := 0; y < h; y++ {
 		if r.charge(w) {
@@ -238,13 +238,21 @@ func (r *renderer) tile(g *gstate, p *pattern, m geometry.Matrix, cov []float64,
 	if xstep < 1e-6 || ystep < 1e-6 {
 		return
 	}
-	i0 := int(math.Floor((minX - p.bbox[2]) / xstep))
-	i1 := int(math.Ceil((maxX - p.bbox[0]) / xstep))
-	j0 := int(math.Floor((minY - p.bbox[3]) / ystep))
-	j1 := int(math.Ceil((maxY - p.bbox[1]) / ystep))
-	if (i1-i0+1)*(j1-j0+1) > maxTiles {
+	// The tile range and its product are judged as floats, BEFORE anything
+	// becomes an int: the extents come from the file (ISO 32000-2 8.7.3.1,
+	// XStep, YStep, BBox and Matrix are all the file's numbers), and the
+	// product of two ints that each fit can wrap past maxTiles to a small or
+	// negative count. A NaN or an infinity fails every comparison below, so it
+	// is refused as well.
+	fi0 := math.Floor((minX - p.bbox[2]) / xstep)
+	fi1 := math.Ceil((maxX - p.bbox[0]) / xstep)
+	fj0 := math.Floor((minY - p.bbox[3]) / ystep)
+	fj1 := math.Ceil((maxY - p.bbox[1]) / ystep)
+	nx, ny := fi1-fi0+1, fj1-fj0+1
+	if !(nx >= 1 && ny >= 1 && nx*ny <= maxTiles) {
 		return
 	}
+	i0, i1, j0, j1 := int(fi0), int(fi1), int(fj0), int(fj1)
 	// Everything the tiles draw goes through the shape being filled, so the
 	// clip is narrowed to it first. The pattern's content begins from a clean
 	// colour — black, in no pattern — because a pattern is not drawn inside
@@ -281,6 +289,12 @@ func (r *renderer) tile(g *gstate, p *pattern, m geometry.Matrix, cov []float64,
 	defer func() { r.depth-- }()
 	for j := j0; j <= j1; j++ {
 		for i := i0; i <= i1; i++ {
+			// Each tile is one operation and one area of drawing, so a
+			// pattern of thousands of empty tiles meets the operation
+			// ceiling and the clock like any other content does.
+			if r.ops++; r.ops > maxOperations || r.ranOut || r.charge(w*h) {
+				return
+			}
 			cell := inner.clone()
 			cell.ctm = m.Mul(geometry.Matrix{Xx: 1, Yy: 1,
 				X0: float64(i) * xstep, Y0: float64(j) * ystep})

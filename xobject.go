@@ -117,6 +117,8 @@ func (r *renderer) runGroup(g *gstate, content []byte, resources reader.Dict, in
 		return
 	}
 	r.run(content, resources, inner)
+	// A group is closed even after the time ran out, since the page it drew
+	// into has to be put back together; endGroup charges what it composes.
 	dev.endGroup(g)
 }
 
@@ -129,8 +131,21 @@ func boxBounds(m geometry.Matrix, box [4]float64, w, h int) image.Rectangle {
 		minX, minY = math.Min(minX, p.X), math.Min(minY, p.Y)
 		maxX, maxY = math.Max(maxX, p.X), math.Max(maxY, p.Y)
 	}
-	return image.Rect(int(math.Floor(minX)), int(math.Floor(minY)),
-		int(math.Ceil(maxX))+1, int(math.Ceil(maxY))+1).Intersect(image.Rect(0, 0, w, h))
+	return reach(minX, minY, maxX, maxY, w, h)
+}
+
+// reach is the part of a w by h image a box in device space can touch. The
+// corners come from the file, so each is clamped as a float before it becomes
+// an int, where converting a NaN or an out-of-range float is not defined in
+// Go; a NaN anywhere means the box touches nothing.
+func reach(minX, minY, maxX, maxY float64, w, h int) image.Rectangle {
+	if math.IsNaN(minX) || math.IsNaN(minY) || math.IsNaN(maxX) || math.IsNaN(maxY) {
+		return image.Rectangle{}
+	}
+	const lim = 1 << 30
+	c := func(f float64) int { return int(math.Max(-lim, math.Min(lim, f))) }
+	return image.Rect(c(math.Floor(minX)), c(math.Floor(minY)),
+		c(math.Ceil(maxX))+1, c(math.Ceil(maxY))+1).Intersect(image.Rect(0, 0, w, h))
 }
 
 // clipToBox narrows the clip to a rectangle in the current user space.

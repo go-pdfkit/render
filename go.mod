@@ -3,7 +3,7 @@ module github.com/go-pdfkit/render
 go 1.27.1
 
 require (
-	github.com/go-gfx/gfx v0.41.0
+	github.com/go-gfx/gfx v0.42.1-0.20261129061809-da9b285ae19a
 	github.com/go-images/jpeg v0.3.0
 	github.com/go-images/jpeg2000 v0.14.0
 	github.com/go-opentype/fonts v0.14.0
@@ -18,7 +18,7 @@ require (
 	github.com/dsnet/compress v0.0.2-0.20230904184137-39efe44ab707 // indirect
 	github.com/go-simd/highway v0.0.14 // indirect
 	github.com/tannevaled/gobig2 v0.2.0 // indirect
-	golang.org/x/image v0.47.0 // indirect
+	golang.org/x/image v0.48.0 // indirect
 	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
