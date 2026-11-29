@@ -358,6 +358,17 @@ func TestEveryReservationMayBeRefused(t *testing.T) {
 			if r.mem.used > kept(r)+int64(r.img.W*r.img.H*8) {
 				t.Errorf("%s, reservation %d refused: %d bytes held after", name, k, r.mem.used)
 			}
+			if r.mem.under {
+				t.Errorf("%s, reservation %d refused: something was given back that was never granted", name, k)
+			}
+			// A cached mask is held for the page, so the count holds at least all of them.
+			var cached int64
+			for _, m := range r.softMasks {
+				cached += int64(len(m))
+			}
+			if r.mem.used < cached {
+				t.Errorf("%s, reservation %d refused: %d bytes of cached masks, %d held", name, k, cached, r.mem.used)
+			}
 			// The same page as SVG, which has devices of its own to refuse.
 			var out bytes.Buffer
 			err = PageSVG(d, 1, &out, SVGOptions{RasterScale: 1, MaxDuration: time.Minute})
@@ -431,6 +442,57 @@ func TestARefusedReservationIsFollowedByNoAllocation(t *testing.T) {
 	}
 }
 
+// The sweeps above refuse the reservations a page makes; this one says which
+// reservations a page makes at all, so that an allocation whose reservation was
+// deleted (and with it the refusal) is seen. The page is 100 by 100.
+func TestEachAllocationAFileSizesIsReservedFor(t *testing.T) {
+	defer func(f func(*renderer)) { drawHook = f }(drawHook)
+	const px = 100 * 100
+	pages := everyReservation()
+	for _, c := range []struct {
+		page string
+		svg  bool
+		want int64
+		what string
+		more int // how many times the page reserves that size
+	}{
+		{"a mesh", false, 4 * px, "the colour of every pixel of a mesh", 1},
+		{"a soft mask", false, px, "a mask held by the state that names it", 1},
+		{"a soft mask", false, 9 * px, "the paper a mask is drawn on", 1},
+		{"a soft mask written once", false, px, "a mask kept in the cache", 1},
+		// The grid the sh operator paints over, the two papers a fallback is drawn
+		// on, and the grid the rasteriser's shading is painted through.
+		{"a mesh", true, 8 * px, "the grids and papers of a shading drawn as a picture", 3},
+		{"sh", true, 8 * px, "the grids and papers of a shading drawn as a picture", 3},
+		{"a tiling pattern", false, 8 * 80 * 80, "the copy of the grid a pattern is run through", 1},
+	} {
+		page := pages[c.page]
+		build := page.build
+		if build == nil {
+			build = emptyResources
+		}
+		d := shadedPage(t, page.content, build)
+		var sizes []int64
+		drawHook = func(r *renderer) { r.mem.probe = func(_ int, n int64) { sizes = append(sizes, n) } }
+		if c.svg {
+			if err := PageSVG(d, 1, &bytes.Buffer{}, SVGOptions{RasterScale: 1, MaxDuration: time.Minute}); err != nil {
+				t.Fatalf("%s: %v", c.page, err)
+			}
+		} else if _, _, err := renderPage(d, 1, Options{Scale: 1}); err != nil {
+			t.Fatalf("%s: %v", c.page, err)
+		}
+		found := 0
+		for _, n := range sizes {
+			if n == c.want {
+				found++
+			}
+		}
+		if found < c.more {
+			t.Errorf("%s (svg %v): %d reservations of %d bytes for %s; reserved %v", c.page, c.svg, found, c.want, c.what, sizes)
+		}
+	}
+}
+
 func TestAPictureWithNoSizeCostsNothing(t *testing.T) {
 	for _, dims := range []string{"/W -5 /H 10", "/W 0 /H 10", "/W 10 /H -1"} {
 		content := "q 100 0 0 100 0 0 cm BI " + dims + " /BPC 8 /CS /G ID abc EI Q"
@@ -457,6 +519,14 @@ func TestAPicturesMaskIsReservedToo(t *testing.T) {
 	r, err := drawBounded(t, "/I Do", build, Options{MaxBytes: 3})
 	if !errors.Is(err, ErrTooLarge) {
 		t.Errorf("err = %v: the picture is 2 bytes and its mask 2 more, which 3 does not hold (peak %d)", err, r.mem.peak)
+	}
+	// A picture with a mask is decoded four bytes to the pixel, so it is 8 bytes
+	// and its mask 8 more: 12 holds the picture and not the pair, 16 holds both.
+	if _, err = drawBounded(t, "/I Do", build, Options{MaxBytes: 12}); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("err = %v: the picture and its mask are 16 bytes, which 12 does not hold", err)
+	}
+	if r, err = drawBounded(t, "/I Do", build, Options{MaxBytes: 16}); err != nil || r.mem.peak != 16 {
+		t.Errorf("err = %v, peak %d: 16 holds the picture and its mask", err, r.mem.peak)
 	}
 }
 

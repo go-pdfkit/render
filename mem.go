@@ -45,6 +45,9 @@ type account struct {
 	// for it through overrun and charge, so the page ends at the next
 	// operation, and Page reports ErrTooLarge.
 	over bool
+	// under records a release of more than was held, which only a bug in the
+	// pairing of reserve and unreserve can cause.
+	under bool
 	// calls counts the reservations asked for, and failAt, when set, refuses the
 	// one numbered so: a test walks every reservation in a page and refuses each
 	// in turn, which no limit can do when two of them ask for the same size.
@@ -88,6 +91,9 @@ func (r *renderer) reserve(n int64) bool {
 func (r *renderer) unreserve(n int64) {
 	if r.mem.used -= n; r.mem.used < 0 {
 		r.mem.used = 0
+		// A test reads this: giving back what was never granted is a bug that
+		// the clamp would otherwise hide.
+		r.mem.under = true
 	}
 }
 
