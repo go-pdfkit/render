@@ -134,6 +134,13 @@ func (u *userPath) device(m geometry.Matrix) *vector.Path {
 	}
 	u.mapped = vector.Path{}
 	out := &u.mapped
+	if !u.finiteUnder(m) {
+		// A transform a file made large enough sends a vertex to infinity or to
+		// NaN, and the rasteriser is not asked about a shape with no place. Page
+		// would catch the panic if it were, but nothing is drawn either way.
+		u.mappedBy, u.valid = m, true
+		return out
+	}
 	for _, s := range u.segs {
 		switch s.op {
 		case segMove:
@@ -154,6 +161,29 @@ func (u *userPath) device(m geometry.Matrix) *vector.Path {
 	}
 	u.mappedBy, u.valid = m, true
 	return out
+}
+
+// finiteUnder says whether every point of the path stays a finite number once
+// m has carried it.
+func (u *userPath) finiteUnder(m geometry.Matrix) bool {
+	for _, s := range u.segs {
+		n := 1
+		switch s.op {
+		case segQuad:
+			n = 2
+		case segCubic:
+			n = 3
+		case segClose:
+			n = 0
+		}
+		for _, pt := range s.p[:n] {
+			p := m.TransformPoint(pt)
+			if math.IsNaN(p.X) || math.IsInf(p.X, 0) || math.IsNaN(p.Y) || math.IsInf(p.Y, 0) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // A rasterDevice paints into the renderer's image: the coverage grids, the clip
@@ -223,7 +253,11 @@ func (d rasterDevice) image(g *gstate, s *sampled) { d.r.drawImage(g, s) }
 
 func (d rasterDevice) shade(g *gstate, sh *shading) {
 	r := d.r
-	cov, ox, oy, w, h := r.wholeClip(g)
+	cov, ox, oy, w, h, held := r.wholeClip(g)
+	if cov == nil {
+		return
+	}
+	defer r.unreserve(held)
 	r.paintShading(g, sh, g.ctm, cov, ox, oy, w, h, g.fillAlpha)
 }
 
@@ -235,6 +269,8 @@ type rasterGroup struct {
 	before     []uint8
 	covered    []float32
 	wasPainted []float32
+	// held is what the group is reserved for in the account.
+	held int64
 }
 
 func (d rasterDevice) beginGroup(g *gstate, ctm geometry.Matrix, box [4]float64, hasBox bool) bool {
@@ -252,6 +288,16 @@ func (d rasterDevice) beginGroup(g *gstate, ctm geometry.Matrix, box [4]float64,
 	if r.charge(w * h) {
 		return false
 	}
+	// What the group saves is reserved until endGroup puts it back: the pixels
+	// of its box, and a page of float32 when a mask is asking how much it
+	// reached.
+	held := int64(w) * int64(h) * 4
+	if r.painted != nil {
+		held += r.pageBytes(4)
+	}
+	if !r.reserve(held) {
+		return false
+	}
 	before := make([]uint8, w*h*4)
 	for y := 0; y < h; y++ {
 		from := ((region.Min.Y+y)*r.img.W + region.Min.X) * 4
@@ -259,7 +305,7 @@ func (d rasterDevice) beginGroup(g *gstate, ctm geometry.Matrix, box [4]float64,
 	}
 	// How much of the group reached each pixel, kept only when this group is
 	// itself inside a mask that asks that question.
-	grp := rasterGroup{region: region, before: before, wasPainted: r.painted}
+	grp := rasterGroup{region: region, before: before, wasPainted: r.painted, held: held}
 	if grp.wasPainted != nil {
 		grp.covered = make([]float32, r.img.W*r.img.H)
 	}
@@ -273,6 +319,7 @@ func (d rasterDevice) endGroup(g *gstate) {
 	grp := r.groups[len(r.groups)-1]
 	r.groups = r.groups[:len(r.groups)-1]
 	r.painted = grp.wasPainted
+	defer r.unreserve(grp.held)
 	region, before, covered, wasPainted := grp.region, grp.before, grp.covered, grp.wasPainted
 	w, h := region.Dx(), region.Dy()
 	for y := 0; y < h; y++ {

@@ -33,6 +33,25 @@ type Options struct {
 	// media box a file made up cannot be asked to fill memory. Zero means
 	// forty million, which is a little over A4 at 600 dots to the inch.
 	MaxPixels int
+	// MaxBytes bounds the memory the renderer holds at once beyond the page
+	// image itself: the clip grids, the soft masks and the paper they are drawn
+	// on, what a transparency group saves, the pictures being decoded and the
+	// path being built. Each is reserved before it is made and given back when
+	// it is dropped; a reservation past the limit is refused, drawing stops, and
+	// Page returns what was drawn with ErrTooLarge.
+	//
+	// Zero means 256 MiB plus sixteen bytes for every pixel of the page, which
+	// is about 400 MiB for A4 at 300 dots to the inch. What the decoders and the
+	// rasteriser allocate for their own working storage is not in the count: it
+	// is bounded by the size of the input and by the size of the page.
+	//
+	// Time is bounded separately, by MaxDuration, and under GOOS=js a caller
+	// cannot rely on abandoning a draw that has gone on too long: there is no
+	// other thread to abandon it to, and a goroutine left running keeps the one
+	// the tab has. The renderer itself must therefore stop, which is what
+	// MaxDuration and MaxBytes make it do; set both when drawing a file that
+	// somebody else wrote.
+	MaxBytes int64
 	// NoAnnotations leaves out what the page carries beside its content: the
 	// notes, the highlights, the stamps, and the fields of a form. They are
 	// drawn by default, because a filled-in form drawn without them is a form
@@ -74,6 +93,18 @@ type Options struct {
 // ErrTimedOut says a page was still being drawn when its time ran out. The
 // image returned with it holds what had been drawn by then.
 var ErrTimedOut = errors.New("render: the page was still being drawn when its time ran out")
+
+// maxBytes is how much memory the renderer may hold, beyond the image, at once.
+func (o Options) maxBytes(pixels int64) int64 {
+	if o.MaxBytes > 0 {
+		return o.MaxBytes
+	}
+	return defaultMaxBytes(pixels)
+}
+
+// drawHook, when set, is called with the renderer just before the page's
+// content runs. It is a test seam: it is how a panic is forced inside Page.
+var drawHook func(*renderer)
 
 // defaultMaxPixels is a little more than A4 at 600 dots to the inch.
 const defaultMaxPixels = 40 << 20
@@ -124,7 +155,16 @@ func renderPage(d *reader.Document, i int, opt Options) (*raster.Image, *rendere
 
 // renderPageWith is renderPage with the device the marks go to chosen by mk,
 // which is given the renderer once it exists. Nil means the rasteriser.
-func renderPageWith(d *reader.Document, i int, opt Options, mk func(*renderer) device) (*raster.Image, *renderer, error) {
+func renderPageWith(d *reader.Document, i int, opt Options, mk func(*renderer) device) (img *raster.Image, rr *renderer, err error) {
+	// A panic in the interpreter or in the rasteriser, from a file nobody has
+	// seen, must not take the caller with it: a browser tab running this under
+	// GOOS=js has no process to lose but its own. It comes back as ErrInternal,
+	// with whatever had been drawn.
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("%w: %v", ErrInternal, p)
+		}
+	}()
 	page, err := d.Page(i)
 	if err != nil {
 		return nil, nil, err
@@ -151,7 +191,7 @@ func renderPageWith(d *reader.Document, i int, opt Options, mk func(*renderer) d
 		return nil, nil, fmt.Errorf("render: page %d would be %.0f by %.0f pixels, past the limit of %d", i, wf, hf, opt.maxPixels())
 	}
 	w, h := int(wf), int(hf)
-	img := raster.New(w, h)
+	img = raster.New(w, h)
 	fill(img, opt.background())
 
 	// A page's content is drawn as far as it decoded. 263 streams in 212 of
@@ -178,6 +218,8 @@ func renderPageWith(d *reader.Document, i int, opt Options, mk func(*renderer) d
 	resources, _ := d.GetDict(page, "Resources")
 	r := &renderer{doc: d, img: img, fonts: map[int]*pdfFont{},
 		softMasks: map[softMaskKey][]uint8{}, iccSpaces: map[int]*space{}}
+	rr = r
+	r.mem.limit = opt.maxBytes(int64(w) * int64(h))
 	if mk != nil {
 		r.dev = mk(r)
 	}
@@ -186,15 +228,23 @@ func renderPageWith(d *reader.Document, i int, opt Options, mk func(*renderer) d
 	}
 	if opt.MaxDuration > 0 {
 		r.deadline = clock().Add(opt.MaxDuration)
-		// The rasteriser polls this once per pixel row, so a single fill the file
-		// made enormous ends mid-way instead of after it. A row costs its width.
-		r.rz.SetStop(func() bool { return r.charge(r.img.W) })
+	}
+	// The rasteriser polls this once per pixel row, so a single fill the file
+	// made enormous ends mid-way instead of after it. A row costs its width.
+	// It is set whatever the options, because the account can run out as well
+	// as the clock.
+	r.rz.SetStop(func() bool { return r.charge(r.img.W) })
+	if drawHook != nil {
+		drawHook(r)
 	}
 	start := r.initialState(box, rotation, s)
 	r.base = start.ctm
 	r.run(content, resources, start)
-	if !opt.NoAnnotations {
+	if !opt.NoAnnotations && !r.mem.over {
 		r.drawAnnotations(page, start)
+	}
+	if r.mem.over {
+		return img, r, ErrTooLarge
 	}
 	if r.late() {
 		return img, r, ErrTimedOut

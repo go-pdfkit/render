@@ -63,10 +63,35 @@ func (r *renderer) readSoftMask(entry reader.Object, g *gstate, resources reader
 		}
 	}
 	mask := r.drawSoftMask(dict, form, kind, g, resources)
-	if cacheable && len(r.softMasks) < maxCachedMasks {
-		r.softMasks[key] = mask
+	if mask == nil {
+		return nil
 	}
+	n := int64(len(mask))
+	if cacheable && len(r.softMasks) < maxCachedMasks {
+		// A cached mask is kept for the page, so it is held for the page.
+		if !r.reserve(n) {
+			return nil
+		}
+		r.softMasks[key] = mask
+		return mask
+	}
+	// One that is not cached belongs to the state that names it, and goes when
+	// that state does or names another.
+	if !r.owns(g, n) {
+		return nil
+	}
+	g.maskOwned = true
 	return mask
+}
+
+// dropMask gives back the soft mask a state owns, before it names another.
+func (r *renderer) dropMask(g *gstate) {
+	if g.maskOwned {
+		n := int64(len(g.softMask))
+		r.unreserve(n)
+		g.owned -= n
+		g.maskOwned = false
+	}
 }
 
 // drawSoftMask draws the mask's form on paper of its own and reads the mask
@@ -76,6 +101,14 @@ func (r *renderer) drawSoftMask(dict reader.Dict, form *reader.Stream, kind read
 	if err != nil || img != "" {
 		return nil
 	}
+	// The mask's paper, the grid of how much was painted when the kind needs
+	// one, and the mask itself, are all a page long and are held while it is
+	// drawn. They are reserved before the first is made.
+	scratch := r.pageBytes(9)
+	if !r.reserve(scratch) {
+		return nil
+	}
+	defer r.unreserve(scratch)
 	backdrop := r.maskBackdrop(dict, form, kind)
 	// The mask's own paper is the size of the page's, because a mask is read
 	// off the same pixels the page is drawn on.

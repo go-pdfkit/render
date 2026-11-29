@@ -100,6 +100,12 @@ func (r *renderer) paintShading(g *gstate, sh *shading, m geometry.Matrix, cov [
 	}
 	var drawn *meshRaster
 	if sh.mesh != nil {
+		// A colour for every pixel of the box, for as long as it takes to paint.
+		held := int64(w) * int64(h) * 4
+		if !r.reserve(held) {
+			return
+		}
+		defer r.unreserve(held)
 		drawn = sh.mesh.rasterise(m, ox, oy, w, h, r.charge)
 	}
 	for y := 0; y < h; y++ {
@@ -142,16 +148,23 @@ func (r *renderer) paintShading(g *gstate, sh *shading, m geometry.Matrix, cov [
 // The grid is the box of the clip and not the page: nothing is painted past the
 // box, so a shading under a one-point clip costs a one-point grid, whatever the
 // size of the page.
-func (r *renderer) wholeClip(g *gstate) ([]float64, int, int, int, int) {
-	ox, oy, w, h := 0, 0, r.img.W, r.img.H
+//
+// The grid is reserved for the time the caller holds it, and the caller gives
+// back what held says. A nil grid says the account would not stretch.
+func (r *renderer) wholeClip(g *gstate) (cov []float64, ox, oy, w, h int, held int64) {
+	ox, oy, w, h = 0, 0, r.img.W, r.img.H
 	if g.clip != nil {
 		ox, oy, w, h = g.clip.ox, g.clip.oy, g.clip.w, g.clip.h
 	}
-	cov := make([]float64, w*h)
+	held = int64(w) * int64(h) * 8
+	if !r.reserve(held) {
+		return nil, 0, 0, 0, 0, 0
+	}
+	cov = make([]float64, w*h)
 	for i := range cov {
 		cov[i] = 1
 	}
-	return cov, ox, oy, w, h
+	return cov, ox, oy, w, h, held
 }
 
 // drawShading is the sh operator: paint a shading over everything the clip
@@ -189,6 +202,11 @@ func (r *renderer) paintCoverage(g *gstate, p *pattern, cov []float64, ox, oy, w
 	if p != nil {
 		// The rasteriser hands back its own scratch, which running a
 		// pattern's content would write over.
+		held := int64(len(cov)) * 8
+		if !r.reserve(held) {
+			return
+		}
+		defer r.unreserve(held)
 		r.fillWithPattern(g, p, append([]float64{}, cov...), ox, oy, w, h, alpha, resources)
 		return
 	}
@@ -260,6 +278,8 @@ func (r *renderer) tile(g *gstate, p *pattern, m geometry.Matrix, cov []float64,
 	// cell start the whole thing again.
 	inner := g.clone()
 	r.narrow(&inner, cov, ox, oy, w, h, true)
+	// The shape's grid is the tiles' to share, and goes when they are done.
+	defer func() { r.unreserve(inner.owned) }()
 	inner.fillAlpha, inner.strokeAlpha = alpha, alpha
 	inner.fill, inner.stroke = color.RGBA{A: 255}, color.RGBA{A: 255}
 	inner.fillSpace, inner.strokeSpace = deviceGray, deviceGray

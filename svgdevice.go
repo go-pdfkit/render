@@ -585,6 +585,11 @@ func (d *svgDevice) beginGroup(g *gstate, ctm geometry.Matrix, box [4]float64, h
 		grp.paper, grp.painted = d.spare[n-1].paper, d.spare[n-1].painted
 		d.spare = d.spare[:n-1]
 	} else {
+		// A paper and its grid are kept for the page and lent to one group after
+		// another, so what they cost is held for the page.
+		if !r.reserve(r.pageBytes(8)) {
+			return false
+		}
 		grp.paper, grp.painted = raster.New(r.img.W, r.img.H), make([]float32, r.img.W*r.img.H)
 		fill(grp.paper, color.RGBA{R: 255, G: 255, B: 255, A: 255})
 	}
@@ -603,6 +608,9 @@ func (d *svgDevice) endGroup(g *gstate) {
 	r := d.r
 	r.img, r.painted, r.dev = grp.wasImg, grp.wasPainted, grp.wasDev
 	out := d.canvas(grp.region)
+	if out == nil {
+		return
+	}
 	for y := grp.region.Min.Y; y < grp.region.Max.Y; y++ {
 		for x := grp.region.Min.X; x < grp.region.Max.X; x++ {
 			i := y*r.img.W + x
@@ -644,6 +652,9 @@ func (d *svgDevice) fallback(g *gstate, region image.Rectangle, op func(rd raste
 	}
 	r := d.r
 	if d.white == nil {
+		if !r.reserve(r.pageBytes(8)) {
+			return
+		}
 		d.white, d.black = raster.New(r.img.W, r.img.H), raster.New(r.img.W, r.img.H)
 		fill(d.white, color.RGBA{R: 255, G: 255, B: 255, A: 255})
 		fill(d.black, color.RGBA{A: 255})
@@ -657,6 +668,9 @@ func (d *svgDevice) fallback(g *gstate, region image.Rectangle, op func(rd raste
 		op(rasterDevice{r}, &gg)
 	}
 	out := d.canvas(region)
+	if out == nil {
+		return
+	}
 	for y := region.Min.Y; y < region.Max.Y; y++ {
 		for x := region.Min.X; x < region.Max.X; x++ {
 			i := (y*r.img.W + x) * 4
@@ -689,6 +703,11 @@ func (d *svgDevice) clipBox(g *gstate) image.Rectangle {
 func (d *svgDevice) canvas(region image.Rectangle) *image.NRGBA {
 	n := region.Dx() * region.Dy() * 4
 	if cap(d.scratch) < n {
+		// Kept for the page: what it grows by is held for the page. nil says the
+		// account would not stretch.
+		if !d.r.reserve(int64(n - cap(d.scratch))) {
+			return nil
+		}
 		d.scratch = make([]byte, n)
 	}
 	pix := d.scratch[:n]

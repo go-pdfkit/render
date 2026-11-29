@@ -230,3 +230,15 @@ jobs:
         with:
           go-version: '1.27.3'
       - run: go test ./...
+
+  fuzz:
+    name: fuzz (bounded page, 60 s)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.3'
+      # The committed corpus runs as ordinary tests above; this lane looks for
+      # new inputs that break the memory and time bounds.
+      - run: go test -fuzz '^FuzzPageBounded$' -fuzztime 60s .

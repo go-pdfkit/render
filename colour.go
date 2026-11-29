@@ -140,6 +140,7 @@ func (r *renderer) applyExtGState(g *gstate, operands []reader.Object, resources
 	// A graphics state that does not mention a soft mask leaves the one in
 	// force alone, and Get cannot tell an absent entry from a null one.
 	if entry, named := params["SMask"]; named {
+		r.dropMask(g)
 		g.softMask = r.readSoftMask(entry, g, resources)
 	}
 }

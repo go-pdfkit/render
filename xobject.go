@@ -114,6 +114,8 @@ func (r *renderer) runGroup(g *gstate, content []byte, resources reader.Dict, in
 	inner.fillAlpha, inner.strokeAlpha, inner.softMask = 1, 1, nil
 	dev := r.device()
 	if !dev.beginGroup(g, inner.ctm, box, hasBox) {
+		// The state would have handed what it owns to the run that never came.
+		r.unreserve(inner.owned)
 		return
 	}
 	r.run(content, resources, inner)
@@ -163,6 +165,11 @@ func (r *renderer) clipToBox(g *gstate, box [4]float64) {
 // carries no colours of its own: it paints whatever the fill colour is, which
 // is how a scanned page or a logo is drawn in one ink.
 func (r *renderer) drawImageXObject(g *gstate, stream *reader.Stream, resources reader.Dict) {
+	held := r.imageBytes(stream.Dict)
+	if !r.reserve(held) {
+		return
+	}
+	defer r.unreserve(held)
 	s := r.decodeImage(stream.Dict, stream.Raw, resources)
 	if s == nil {
 		return
@@ -186,6 +193,11 @@ func paintStencil(s *sampled, c color.RGBA) {
 // with, which the reader expands.
 func (r *renderer) drawInlineImage(g *gstate, im *reader.InlineImage, resources reader.Dict) {
 	dict := im.Expanded()
+	held := r.imageBytes(dict)
+	if !r.reserve(held) {
+		return
+	}
+	defer r.unreserve(held)
 	s := r.decodeImage(dict, im.Raw, resources)
 	if s == nil {
 		return

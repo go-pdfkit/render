@@ -60,13 +60,28 @@ type gstate struct {
 	// svgClip is the id of the clip an SVG device has written for this state,
 	// which nests the ones before it. Only that device reads or writes it.
 	svgClip string
+
+	// owned is how many accounted bytes THIS state holds -- the clip grids it
+	// narrowed to and the soft mask it drew -- as against the ones it inherited
+	// and shares with the state it was copied from. They are given back when
+	// the state is dropped: a Q, the end of the stream, the end of a pattern
+	// tile. maskOwned says the soft mask in force is among them, so that naming
+	// another one in the same state gives that one back. See mem.go.
+	owned     int64
+	maskOwned bool
+	// clipHeld is the part of owned that is this level's clip grids: when the
+	// chain is composed into one grid the links it was made of are garbage, and
+	// their share is given back.
+	clipHeld int64
 }
 
-// clone copies a state deeply enough that saving and restoring works: the clip
-// is shared until something narrows it, which is what makes q and Q cheap.
+// clone copies a state for a nested use: the clip is shared until something
+// narrows it, which is what makes q and Q cheap, and so is the dash array, which
+// is replaced and never written into. What the original owns stays with it; the
+// copy owns nothing yet.
 func (g gstate) clone() gstate {
 	out := g
-	out.dash = append([]float64(nil), g.dash...)
+	out.owned, out.maskOwned, out.clipHeld = 0, false, 0
 	return out
 }
 
@@ -215,6 +230,9 @@ type renderer struct {
 	// kind that asks not what came out but whether anything did.
 	painted []float32
 
+	// mem is the one account every allocation a file can size is charged to.
+	mem account
+
 	// ops counts what has been drawn, so a file cannot ask for an unbounded
 	// amount of work.
 	ops int
@@ -265,6 +283,9 @@ const timeCheckEvery = 256
 // overrun says whether the page has been drawing for longer than it was given.
 // It is asked once an operation and looks at the clock far less often.
 func (r *renderer) overrun() bool {
+	if r.mem.over {
+		return true
+	}
 	if r.deadline.IsZero() {
 		return false
 	}
@@ -290,6 +311,9 @@ const costCheckEvery = 1 << 16
 // caller must draw nothing more. n is clamped so that one huge request cannot
 // overflow the counter.
 func (r *renderer) charge(n int) bool {
+	if r.mem.over {
+		return true
+	}
 	if r.deadline.IsZero() {
 		return false
 	}
@@ -339,7 +363,9 @@ func (r *renderer) paint(g *gstate, cov []float64, ox, oy, w, h int, c color.RGB
 		return
 	}
 	if alpha < 1 || g.clip != nil || g.softMask != nil {
-		cov = r.mask(g, cov, ox, oy, w, h, alpha)
+		if cov = r.mask(g, cov, ox, oy, w, h, alpha); cov == nil {
+			return
+		}
 	}
 	vector.Composite(r.img, cov, ox, oy, w, h, vector.SolidPaint{Color: c})
 	r.record(cov, ox, oy, w, h)
@@ -377,6 +403,11 @@ func (r *renderer) markPixel(x, y int, a float64) {
 // why reuse is safe under re-entry.
 func (r *renderer) mask(g *gstate, cov []float64, ox, oy, w, h int, alpha float64) []float64 {
 	if cap(r.masked) < len(cov) {
+		// The buffer is kept for the page, so what it grows by is held for the
+		// page; nil says the account would not stretch, and nothing is drawn.
+		if !r.reserve(int64(len(cov)-cap(r.masked)) * 8) {
+			return nil
+		}
 		r.masked = make([]float64, len(cov))
 	}
 	out := r.masked[:len(cov)]
@@ -550,7 +581,17 @@ func (r *renderer) narrowBox(g *gstate, ox, oy, w, h int, ok bool) (next *clip, 
 // grown past what is worth walking at every painted pixel.
 func (r *renderer) push(g *gstate, next *clip) {
 	if next.depth > clipDepth {
+		// The composed grid is one more page-box of float32 the state holds.
+		n := int64(next.w) * int64(next.h) * 4
+		if !r.owns(g, n) {
+			g.clip = &clip{}
+			return
+		}
 		next = next.flatten()
+		// The links this level made are no longer reachable from the state.
+		g.owned -= g.clipHeld
+		r.unreserve(g.clipHeld)
+		g.clipHeld = n
 	}
 	g.clip = next
 }
@@ -567,6 +608,17 @@ func (r *renderer) narrow(g *gstate, cov []float64, ox, oy, w, h int, ok bool) {
 	// it ever paints through them -- 32 million against 226 thousand on the
 	// form this was measured on -- so the product is left to the pixels that
 	// are painted.
+	// The grid belongs to the state that narrowed to it, and goes with it at the
+	// Q that drops the state: a page that opens a level and clips in it, two
+	// hundred thousand times, would otherwise hold a grid for every one. When
+	// the account will not stretch to it nothing may be drawn through this
+	// shape, which an empty clip says.
+	held := int64(next.w) * int64(next.h) * 4
+	if !r.owns(g, held) {
+		g.clip = &clip{}
+		return
+	}
+	g.clipHeld += held
 	next.cov = make([]float32, next.w*next.h)
 	for y := 0; y < next.h; y++ {
 		row := (next.oy + y - oy) * w
