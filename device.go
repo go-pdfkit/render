@@ -134,13 +134,8 @@ func (u *userPath) device(m geometry.Matrix) *vector.Path {
 	}
 	u.mapped = vector.Path{}
 	out := &u.mapped
-	if !u.finiteUnder(m) {
-		// A transform a file made large enough sends a vertex to infinity or to
-		// NaN, and the rasteriser is not asked about a shape with no place. Page
-		// would catch the panic if it were, but nothing is drawn either way.
-		u.mappedBy, u.valid = m, true
-		return out
-	}
+	// A vertex a transform sent to infinity or NaN is dropped by the rasteriser
+	// itself (go-gfx/gfx), so the path is handed over as it is.
 	for _, s := range u.segs {
 		switch s.op {
 		case segMove:
@@ -161,29 +156,6 @@ func (u *userPath) device(m geometry.Matrix) *vector.Path {
 	}
 	u.mappedBy, u.valid = m, true
 	return out
-}
-
-// finiteUnder says whether every point of the path stays a finite number once
-// m has carried it.
-func (u *userPath) finiteUnder(m geometry.Matrix) bool {
-	for _, s := range u.segs {
-		n := 1
-		switch s.op {
-		case segQuad:
-			n = 2
-		case segCubic:
-			n = 3
-		case segClose:
-			n = 0
-		}
-		for _, pt := range s.p[:n] {
-			p := m.TransformPoint(pt)
-			if math.IsNaN(p.X) || math.IsInf(p.X, 0) || math.IsNaN(p.Y) || math.IsInf(p.Y, 0) {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 // A rasterDevice paints into the renderer's image: the coverage grids, the clip
