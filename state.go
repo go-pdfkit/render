@@ -125,6 +125,10 @@ type renderer struct {
 	// depth bounds how far one form may draw another.
 	depth int
 
+	// held is what the picture being drawn has reserved so far, which dropPicture
+	// gives back when it is on the page: see hold.
+	held int64
+
 	// resChain is the resource dictionaries in force, outermost first.
 	//
 	// A form XObject's /Resources is not required to be COMPLETE, and a name

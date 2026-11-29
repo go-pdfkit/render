@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/go-gfx/gfx/raster"
 	"github.com/go-gfx/gfx/vector"
 )
 
@@ -16,7 +17,7 @@ import (
 const roundDashed = "1 J [0.05] 0 d 200 w 0 50 m 1 5000 l S"
 
 func TestArmEdgesGivesTheRasteriserTheRoomTheAccountHas(t *testing.T) {
-	var r renderer
+	r := renderer{img: raster.New(100, 100)}
 	// No limit: the rasteriser keeps the budget it works out from the surface.
 	if got := r.armEdges(); got != 0 {
 		t.Errorf("an account with no limit armed %d edges", got)
@@ -31,8 +32,39 @@ func TestArmEdgesGivesTheRasteriserTheRoomTheAccountHas(t *testing.T) {
 	}
 	r.mem.used = 0
 	r.mem.limit = 1 << 62
-	if got := r.armEdges(); got != maxEdgeBudget {
-		t.Errorf("a vast account armed %d, want %d", got, maxEdgeBudget)
+	// A vast account is a ceiling and not the budget: a 100 by 100 page is worth
+	// 256 edges for each of its 200 units of half-perimeter, and the default
+	// account's 256 MiB was 4 million edges of it.
+	if got := r.armEdges(); got != 256*200 {
+		t.Errorf("a vast account on a 100 by 100 page armed %d, want %d", got, 256*200)
+	}
+}
+
+func TestTheSurfaceEdgeBudgetFollowsTheRasterisersRule(t *testing.T) {
+	for _, c := range []struct {
+		w, h int
+		want int64
+	}{
+		{1, 1, minEdgeBudget},
+		{100, 100, 256 * 200},
+		{1 << 20, 1 << 20, vector.DefaultStrokeEdgeBudget},
+	} {
+		if got := surfaceEdgeBudget(c.w, c.h); got != c.want {
+			t.Errorf("%d by %d: %d, want %d", c.w, c.h, got, c.want)
+		}
+	}
+}
+
+// The default account is 256 MiB however small the page, and a stroke is no
+// longer allowed all of it: 8000 round dots 200 points wide on a 100 by 100 page
+// held 228 MiB of edges, and a page that size can show a few thousand.
+func TestADottedRoundStrokeOnASmallPageIsHeldToWhatThePageCanShow(t *testing.T) {
+	r, err := drawBounded(t, "1 J [0 0.0125] 0 d 200 w 0 50 m 100 50 l S", nil, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if limit := int64(256*200+1100) * edgeBytes; r.mem.peak > limit {
+		t.Errorf("the account peaked at %d, past the %d a page this size is worth", r.mem.peak, limit)
 	}
 }
 

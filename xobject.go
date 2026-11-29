@@ -165,11 +165,8 @@ func (r *renderer) clipToBox(g *gstate, box [4]float64) {
 // carries no colours of its own: it paints whatever the fill colour is, which
 // is how a scanned page or a logo is drawn in one ink.
 func (r *renderer) drawImageXObject(g *gstate, stream *reader.Stream, resources reader.Dict) {
-	held := r.imageBytes(stream.Dict)
-	if !r.reserve(held) {
-		return
-	}
-	defer r.unreserve(held)
+	// What the picture holds is reserved as it is made, at its real size: see hold.
+	defer r.dropPicture()
 	s := r.decodeImage(stream.Dict, stream.Raw, resources)
 	if s == nil {
 		return
@@ -193,11 +190,7 @@ func paintStencil(s *sampled, c color.RGBA) {
 // with, which the reader expands.
 func (r *renderer) drawInlineImage(g *gstate, im *reader.InlineImage, resources reader.Dict) {
 	dict := im.Expanded()
-	held := r.imageBytes(dict)
-	if !r.reserve(held) {
-		return
-	}
-	defer r.unreserve(held)
+	defer r.dropPicture()
 	s := r.decodeImage(dict, im.Raw, resources)
 	if s == nil {
 		return

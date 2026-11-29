@@ -212,6 +212,7 @@ func (r *renderer) afford(dict reader.Dict) bool {
 // decoded reads one image XObject and the mask it names, if any.
 func (r *renderer) decoded(name string, object int, st *reader.Stream, res reader.Dict) []Image {
 	var out []Image
+	defer r.dropPicture()
 	if !r.afford(st.Dict) {
 		return nil
 	}
@@ -296,6 +297,7 @@ func (r *renderer) decoded(name string, object int, st *reader.Stream, res reade
 // to follow.
 func (r *renderer) inlineImage(im *reader.InlineImage, res reader.Dict) []Image {
 	dict := im.Expanded()
+	defer r.dropPicture()
 	if !r.afford(dict) {
 		return nil
 	}

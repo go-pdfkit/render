@@ -5,7 +5,6 @@ import (
 	"unsafe"
 
 	"github.com/go-gfx/gfx/vector"
-	"github.com/go-pdfkit/reader"
 )
 
 // ErrTooLarge says the page asked for more memory than [Options.MaxBytes]
@@ -98,6 +97,27 @@ func (r *renderer) unreserve(n int64) {
 	}
 }
 
+// hold reserves n bytes for the picture being decoded, at the moment they are
+// about to be allocated and at the size they really are: the decoded stream, the
+// codec's own grid, the pixels that are kept, and each mask at ITS dimensions.
+// The first version charged the dictionary's width and height once, up front,
+// and was wrong three ways a file could choose: a mask is its own size, three
+// components are held four bytes a pixel and not one, and a codestream may say
+// more than the dictionary. What is held is given back by dropPicture.
+func (r *renderer) hold(n int64) bool {
+	if !r.reserve(n) {
+		return false
+	}
+	r.held += n
+	return true
+}
+
+// dropPicture gives back everything hold reserved for the picture just drawn.
+func (r *renderer) dropPicture() {
+	r.unreserve(r.held)
+	r.held = 0
+}
+
 // room is what the account has left, for a decoder that can stop while it
 // works. Zero means no limit, which is what the reader reads it as too.
 func (r *renderer) room() int64 {
@@ -120,10 +140,6 @@ func (r *renderer) pageBytes(bytesPerPixel int64) int64 {
 // four float64, doubled because append grows by doubling, as segBytes is.
 const edgeBytes = 64
 
-// maxEdgeBudget keeps the budget handed to the rasteriser inside an int on
-// every target.
-const maxEdgeBudget = 1 << 30
-
 // armEdges tells the rasteriser how many edges the account has room for, so a
 // path cannot make it hold more than the page may. With no limit the
 // rasteriser keeps the budget it works out from the surface.
@@ -136,11 +152,33 @@ func (r *renderer) armEdges() int {
 	if n < 1 {
 		n = 1
 	}
-	if n > maxEdgeBudget {
-		n = maxEdgeBudget
+	// The account is a CEILING on the budget, not the budget: its default is
+	// 256 MiB however small the page, and a round-dotted stroke on a 100 by 100
+	// page measured 228 MiB of edges (3.5 million) under it, for a page that can
+	// show 51 200 at the rasteriser's own rate. The rasteriser's per-surface
+	// figure is what a page of this size is worth, so the lesser of the two is
+	// asked for.
+	if s := surfaceEdgeBudget(r.img.W, r.img.H); n > s {
+		n = s
 	}
 	r.rz.SetEdgeBudget(int(n))
 	return int(n)
+}
+
+// surfaceEdgeBudget is the edges the rasteriser grants a stroke on a surface of
+// w by h when nothing sets its budget: 256 for every unit of the half-perimeter,
+// at least 2^14 and at most vector.DefaultStrokeEdgeBudget. It is the rule the
+// rasteriser applies, restated because it does not export it; the sum is taken
+// in float so a 32-bit int cannot overflow.
+func surfaceEdgeBudget(w, h int) int64 {
+	n := 256 * (float64(w) + float64(h))
+	switch {
+	case !(n >= minEdgeBudget):
+		return minEdgeBudget
+	case n > vector.DefaultStrokeEdgeBudget:
+		return vector.DefaultStrokeEdgeBudget
+	}
+	return int64(n)
 }
 
 // minEdgeBudget is the least the rasteriser's own budget can be: a stop below it
@@ -204,30 +242,3 @@ func (r *renderer) owns(g *gstate, n int64) bool {
 // which two hundred thousand of them did. A q past the limit is ignored, and so
 // is the Q that closes it, so the pairs after it still match.
 const maxSaveDepth = 256
-
-// imageBytes is what drawing a picture is reserved for: the pixels it decodes
-// into, once more when it names a mask, which is read into a grid of its own.
-// A picture the decoder will refuse for its size costs nothing, since nothing
-// is allocated for it; Width and Height are the file's numbers, so they are
-// bounded before they are multiplied.
-func (r *renderer) imageBytes(dict reader.Dict) int64 {
-	w := int64(intOr(resolve(r.doc, dict.Get("Width")), 0))
-	h := int64(intOr(resolve(r.doc, dict.Get("Height")), 0))
-	if w <= 0 || h <= 0 || w > 1<<28 || h > 1<<28 {
-		return 0
-	}
-	bpp := int64(4)
-	if r.mayPackOneByte(dict) {
-		bpp = 1
-	}
-	n := w * h * bpp
-	if n > maxImageBytes {
-		return 0
-	}
-	for _, key := range []reader.Name{"SMask", "Mask"} {
-		if _, ok := reader.ToStream(resolve(r.doc, dict.Get(key))); ok {
-			return 2 * n
-		}
-	}
-	return n
-}
