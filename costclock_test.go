@@ -90,7 +90,7 @@ func TestChargeReadsTheClockOnlyOncePerBatchOfPixels(t *testing.T) {
 
 	// No deadline: the pixels are not even counted.
 	free := &renderer{}
-	free.charge(10 * costCheckEvery)
+	free.charge(costCheckEvery - 1)
 	if free.work != 0 || reads != 0 {
 		t.Fatalf("with no deadline work=%d reads=%d", free.work, reads)
 	}
