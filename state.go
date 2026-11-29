@@ -7,6 +7,8 @@ import (
 	"github.com/go-pdfkit/reader"
 	"image"
 	"image/color"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -111,6 +113,9 @@ type renderer struct {
 	framesUsed int
 	// groups are the transparency groups open, innermost last: see rasterGroup.
 	groups []rasterGroup
+	// inCell says a tiling pattern's cell is being drawn into a bitmap: see
+	// tileCached.
+	inCell bool
 
 	doc *reader.Document
 	img *raster.Image
@@ -649,11 +654,39 @@ func (r *renderer) narrow(g *gstate, cov []float64, ox, oy, w, h int, ok bool) {
 func (r *renderer) salvaged(stream *reader.Stream) ([]byte, reader.Name, error) {
 	// Bounded by what the account has left, so a form that inflates past it stops
 	// while it inflates: what it produces is never more than the account holds.
-	dec := r.doc.DecodeStreamRecoveringLimit(stream, r.room())
+	lim := r.room()
+	dec := r.doc.DecodeStreamRecoveringLimit(stream, lim)
+	if lim > 0 && dec.Cause != nil && len(dec.Data) == 0 &&
+		strings.Contains(dec.Cause.Error(), "exceeds "+strconv.FormatInt(lim, 10)+" bytes") {
+		// The decode stopped AT the account's limit (the reader's own message,
+		// which carries the limit it was given): the stream is larger than the
+		// page may hold, which is a refusal, not a damaged file.
+		r.mem.over = true
+		return nil, "", ErrTooLarge
+	}
 	if len(dec.Data) == 0 && dec.Cause != nil {
 		return nil, "", dec.Cause
 	}
 	return dec.Data, dec.Image, nil
+}
+
+// salvagedHeld is salvaged for content that is run while it is held: a form, a
+// soft mask's form, a glyph procedure, an appearance. The decode is bounded by
+// room(), but a bound is not a reservation: a form that draws itself holds one
+// decoded copy per level, and twelve levels of a copy the bound allows each hold
+// twelve times what the account says. The bytes are reserved here, given back by
+// the release the caller defers, and a page whose copy does not fit is refused
+// (ErrTooLarge) instead of drawn. release is never nil when err is nil.
+func (r *renderer) salvagedHeld(stream *reader.Stream) (data []byte, img reader.Name, release func(), err error) {
+	data, img, err = r.salvaged(stream)
+	n := int64(len(data))
+	if err != nil || !r.reserve(n) {
+		if err == nil {
+			err = ErrTooLarge
+		}
+		return nil, "", nil, err
+	}
+	return data, img, func() { r.unreserve(n) }, nil
 }
 
 // named resolves one name in one resource category, in the resources in force:

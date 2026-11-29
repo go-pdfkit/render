@@ -44,6 +44,20 @@ func (s *sampled) at(x, y int) color.RGBA {
 	return color.RGBA{R: s.pix[i], G: s.pix[i+1], B: s.pix[i+2], A: s.pix[i+3]}
 }
 
+// expandHeld is expand under the account: the four-byte form is w*h*4 more
+// bytes, held with the picture until it is on the page, and a picture the
+// account will not stretch to is not drawn.
+func (r *renderer) expandHeld(s *sampled) bool {
+	if s.pal == nil {
+		return true
+	}
+	if !r.hold(int64(s.w) * int64(s.h) * 4) {
+		return false
+	}
+	s.expand()
+	return true
+}
+
 // expand turns the one-byte form into the four-byte one.
 //
 // The one-byte form cannot be written to a pixel at a time: its bytes are
@@ -402,8 +416,12 @@ func (r *renderer) samples(dict reader.Dict, data []byte, w, h int, resources re
 	sp := r.colourSpace(dict.Get("ColorSpace"), resources, 0)
 	n := sp.components
 	decode := r.decodeArray(dict, sp, bpc)
-	rowBits := w * n * bpc
-	rowBytes := (rowBits + 7) / 8
+	// In int64: w, n and bpc are the file's, and their product wraps a 32-bit int.
+	rowBits := int64(w) * int64(n) * int64(bpc)
+	if rowBits > 8*maxImageBytes {
+		return nil
+	}
+	rowBytes := int((rowBits + 7) / 8)
 	comps := make([]float64, n)
 	// The real cost is known now: n components at bpc bits become either one
 	// byte a pixel and a palette, or four. decodeBase bounded this loosely
@@ -551,7 +569,9 @@ func (r *renderer) decodeJPEG(dict reader.Dict, data []byte, w, h int, resources
 	cw, ch := jpegSize(data)
 	// A JPEG decodes to colour whatever it holds, and 24 against maxDecodeBytes
 	// is the bound it had when that bound was written in pixels.
-	if !r.affordDecoded(cw, ch, w*h, decodeCostOther) || !r.holdDecoded(cw, ch, decodedHeldPerPixel) {
+	// Held at twelve bytes a pixel, not eight: a CMYK scan is the codec's four
+	// bytes, the uninverted copy, and the four of the picture it becomes.
+	if !r.affordDecoded(cw, ch, w*h, decodeCostOther) || !r.holdDecoded(cw, ch, decodedHeldJPEG) {
 		return nil
 	}
 	img, err := jpegDecode(data)
@@ -889,6 +909,9 @@ func (r *renderer) affordDecoded(cw, ch, charged, bytesPerPixel int) bool {
 // colour space or a CMYK conversion makes of it.
 const decodedHeldPerPixel = 8
 
+// decodedHeldJPEG is the same for a JPEG, which may be four components.
+const decodedHeldJPEG = 12
+
 // decodedHeldGrey is the same for a codestream of ONE component, which comes
 // back as one byte a pixel and is adopted as it is (see adoptedGrey): one more
 // for the codec's grid and one for the pixels kept would be a mistake only in
@@ -1042,10 +1065,12 @@ func (r *renderer) applySoftMask(s *sampled, stream *reader.Stream, resources re
 	if mask == nil {
 		return false
 	}
-	s.expand()
+	if !r.expandHeld(s) {
+		return false
+	}
 	for y := 0; y < s.h; y++ {
 		for x := 0; x < s.w; x++ {
-			m := mask.at(x*mask.w/s.w, y*mask.h/s.h)
+			m := mask.at(int(int64(x)*int64(mask.w)/int64(s.w)), int(int64(y)*int64(mask.h)/int64(s.h)))
 			s.pix[(y*s.w+x)*4+3] = m.R
 		}
 	}
@@ -1070,10 +1095,12 @@ func (r *renderer) applyStencilMask(s *sampled, stream *reader.Stream, resources
 	if mask == nil {
 		return false
 	}
-	s.expand()
+	if !r.expandHeld(s) {
+		return false
+	}
 	for y := 0; y < s.h; y++ {
 		for x := 0; x < s.w; x++ {
-			m := mask.at(x*mask.w/s.w, y*mask.h/s.h)
+			m := mask.at(int(int64(x)*int64(mask.w)/int64(s.w)), int(int64(y)*int64(mask.h)/int64(s.h)))
 			if m.A <= 127 {
 				s.pix[(y*s.w+x)*4+3] = 0
 			}

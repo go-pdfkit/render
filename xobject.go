@@ -45,10 +45,12 @@ func (r *renderer) drawXObject(g *gstate, operands []reader.Object, resources re
 // drawForm runs a form's own content inside the state that drew it, under its
 // own matrix and its own bounding box.
 func (r *renderer) drawForm(g *gstate, stream *reader.Stream, parent reader.Dict) {
-	content, img, err := r.salvaged(stream)
-	if err != nil || img != "" {
+	// (A stream that is a picture comes back with no content, and draws nothing.)
+	content, _, held, err := r.salvagedHeld(stream)
+	if err != nil {
 		return
 	}
+	defer held()
 	inner := r.frame(g.clone())
 	defer r.release()
 	if arr, ok := reader.ToArray(resolve(r.doc, stream.Dict.Get("Matrix"))); ok && len(arr) == 6 {

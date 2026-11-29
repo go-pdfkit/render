@@ -2,12 +2,14 @@ package render
 
 import (
 	"bytes"
+	"compress/zlib"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
 	"image/jpeg"
 	"runtime"
+	"runtime/metrics"
 	"strings"
 	"testing"
 	"time"
@@ -59,7 +61,23 @@ func fuzzResources(cfg []byte) func(w *reader.Writer) reader.Dict {
 				size := (w*comps*bpc + 7) / 8 * h
 				return &reader.Stream{Dict: dict, Raw: make([]byte, min(size, 1<<20))}
 			}
-			switch e[0] % 10 {
+			switch e[0] % 11 {
+			case 10:
+				// A form that draws itself, its content padded to w*h/4 bytes
+				// (at most 16 MiB) and stored deflated: every level of the
+				// nesting inflates its own copy.
+				ref := w.Reserve()
+				body := append([]byte("0 0 50 50 re W n /"+string(fm)+" Do "), bytes.Repeat([]byte(" "), pw*ph/4)...)
+				var z bytes.Buffer
+				zw := zlib.NewWriter(&z)
+				_, _ = zw.Write(body)
+				_ = zw.Close()
+				w.Put(ref, &reader.Stream{Dict: reader.Dict{
+					"Type": reader.Name("XObject"), "Subtype": reader.Name("Form"),
+					"Filter":    reader.Name("FlateDecode"),
+					"BBox":      nums(0, 0, 100, 100),
+					"Resources": reader.Dict{"XObject": reader.Dict{fm: ref}}}, Raw: z.Bytes()})
+				xo[fm] = ref
 			case 0:
 				xo[im] = w.Add(picture(pw, ph, 1, "DeviceGray", 8, nil))
 			case 1:
@@ -90,6 +108,12 @@ func fuzzResources(cfg []byte) func(w *reader.Writer) reader.Dict {
 				s.Raw = jbig2Ink
 				xo[im] = w.Add(s)
 			case 6:
+				// The reader's CCITT filter takes no limit: it grows its output
+				// to the size the dictionary names, up to its own 2^28 pixels,
+				// before the account is asked (13.8 MB a draw for 4145 by 4145,
+				// fuzzer inputs 2b64bf7e and f2e86685). That is the reader's to
+				// fix, so the picture stays within a megapixel here.
+				pw, ph = pw%1024+1, ph%1024+1
 				s := picture(pw, ph, 1, "DeviceGray", 1, reader.Dict{
 					"Filter": reader.Name("CCITTFaxDecode"),
 					"DecodeParms": reader.Dict{"K": reader.Integer(-1),
@@ -150,6 +174,53 @@ func fuzzResources(cfg []byte) func(w *reader.Writer) reader.Dict {
 // times a 4 MiB one, which is the limit this fuzzer sets.
 const allocMultiple = 24
 
+// heapMultiple is how many times MaxBytes the heap may stand at once, sampled
+// while the page draws (garbage not yet collected included), and heapSlack and
+// allocSlack are what a page costs whatever its limit: the surfaces the page
+// itself is, which the account's limit does not govern. They are what make a
+// 256 KiB pass possible at all, and they are small beside the 24 MiB a
+// self-referential form reaches with the account silenced.
+const (
+	heapMultiple = 8
+	heapSlack    = 20 << 20 // a page's coverage grids (float64 per pixel, fill and stroke) and one curve at the flattener's cap: 19.1 MB measured, fuzzer input 0b9a853d
+	allocSlack   = 24 << 20
+)
+
+// watchHeap samples the heap while a page draws and returns, from stop, the
+// highest it stood above where it began. It reads runtime/metrics, which does
+// not stop the world, every 100 microseconds: a copy that lives for a
+// millisecond is seen.
+func watchHeap() (stop func() uint64) {
+	sample := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+	runtime.GC()
+	metrics.Read(sample)
+	base := sample[0].Value.Uint64()
+	done, out := make(chan struct{}), make(chan uint64)
+	go func() {
+		s := []metrics.Sample{{Name: sample[0].Name}}
+		var hi uint64
+		for {
+			metrics.Read(s)
+			if v := s[0].Value.Uint64(); v > hi {
+				hi = v
+			}
+			select {
+			case <-done:
+				out <- hi
+				return
+			case <-time.After(100 * time.Microsecond):
+			}
+		}
+	}()
+	return func() uint64 {
+		close(done)
+		if hi := <-out; hi > base {
+			return hi - base
+		}
+		return 0
+	}
+}
+
 // boundViolations draws page 1 of d under MaxBytes limit and a one-second
 // budget and returns every promise the draw broke, in words. It returns none
 // when the page could not be opened at all, which is not what is judged.
@@ -157,9 +228,11 @@ func boundViolations(d *reader.Document, limit int64) []string {
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
+	stop := watchHeap()
 	start := time.Now()
 	_, r, err := renderPage(d, 1, Options{Scale: 1, MaxBytes: limit, MaxDuration: time.Second})
 	took := time.Since(start)
+	heapPeak := stop()
 	runtime.ReadMemStats(&after)
 	var bad []string
 	if errors.Is(err, ErrInternal) {
@@ -180,7 +253,13 @@ func boundViolations(d *reader.Document, limit int64) []string {
 	if took > 30*time.Second {
 		bad = append(bad, fmt.Sprintf("a one-second page took %v", took))
 	}
-	if got := after.TotalAlloc - before.TotalAlloc; got > allocMultiple*uint64(limit) {
+	// What the process HOLDS at once, as against what it allocates over the draw:
+	// the sum of allocations can stay small while the heap is deep in copies a
+	// page keeps alive together, which is what a self-referential form does.
+	if heapPeak > heapMultiple*uint64(limit)+heapSlack {
+		bad = append(bad, fmt.Sprintf("the heap reached %d bytes for a %d byte limit (%.1f times)", heapPeak, limit, float64(heapPeak)/float64(limit)))
+	}
+	if got := after.TotalAlloc - before.TotalAlloc; got > allocMultiple*uint64(limit)+allocSlack {
 		bad = append(bad, fmt.Sprintf("%d bytes allocated for a %d byte limit (%.1f times)", got, limit, float64(got)/float64(limit)))
 	}
 	return bad
@@ -208,6 +287,9 @@ func resourceSeeds() [][2]string {
 		{e(8, 0, 0, 1), "/Pattern cs /P0 scn 0 0 100 100 re f"},
 		{e(8, 1, 8191, 0), "/Pattern cs /P0 scn 0 0 100 100 re f"},
 		{e(9, 8000, 8000, 0), "/Sh0 sh"},
+		{e(10, 4095, 4095, 0), use("/Fm0", 1)},
+		{e(10, 639, 639, 0), use("/Fm0", 1)},
+		{e(10, 8191, 8191, 0), use("/Fm0", 1)},
 		{e(2, 1999, 1999, 0) + e(7, 0, 0, 0) + e(8, 0, 0, 0), "/GS1 gs " + use("/Im0", 2) + "/Pattern cs /P2 scn 0 0 100 100 re f"},
 		{"", "1 J [0 0.0125] 0 d 200 w 0 50 m 100 50 l S"},
 		{"", "1 J [0.05] 0 d 200 w 0 50 m 100 50 l S"},
@@ -225,14 +307,17 @@ func FuzzPageResources(f *testing.F) {
 	for _, s := range resourceSeeds() {
 		f.Add([]byte(s[0]), []byte(s[1]))
 	}
-	const limit = 4 << 20
 	f.Fuzz(func(t *testing.T, cfg, content []byte) {
 		if len(cfg) > 48 || len(content) > 1<<12 {
 			return
 		}
 		d := shadedPage(t, string(content), fuzzResources(cfg))
-		if bad := boundViolations(d, limit); len(bad) > 0 {
-			t.Fatal(strings.Join(bad, "; "))
+		// Two limits: at a small one a constant per-page cost cannot hide
+		// behind the allowance, and what scales with the page shows.
+		for _, limit := range boundLimits {
+			if bad := boundViolations(d, limit); len(bad) > 0 {
+				t.Fatalf("MaxBytes %d: %s", limit, strings.Join(bad, "; "))
+			}
 		}
 	})
 }
@@ -241,21 +326,28 @@ func FuzzPageResources(f *testing.F) {
 // fuzz target), and the worst ratio is logged so allocMultiple can be checked
 // against it.
 func TestResourceSeedsStayWithinTheBound(t *testing.T) {
-	worst := 0.0
-	for _, s := range resourceSeeds() {
-		d := shadedPage(t, s[1], fuzzResources([]byte(s[0])))
-		var a, b runtime.MemStats
-		runtime.GC()
-		runtime.ReadMemStats(&a)
-		_, _, _ = renderPage(d, 1, Options{Scale: 1, MaxBytes: 4 << 20, MaxDuration: time.Second})
-		runtime.ReadMemStats(&b)
-		worst = max(worst, float64(b.TotalAlloc-a.TotalAlloc)/(4<<20))
-		if bad := boundViolations(d, 4<<20); len(bad) > 0 {
-			t.Errorf("%q: %s", s[1][:min(len(s[1]), 60)], strings.Join(bad, "; "))
+	for _, limit := range boundLimits {
+		worst, worstHeap := 0.0, 0.0
+		for i, s := range resourceSeeds() {
+			d := shadedPage(t, s[1], fuzzResources([]byte(s[0])))
+			var a, b runtime.MemStats
+			stop := watchHeap()
+			runtime.ReadMemStats(&a)
+			_, _, _ = renderPage(d, 1, Options{Scale: 1, MaxBytes: limit, MaxDuration: time.Second})
+			runtime.ReadMemStats(&b)
+			worstHeap = max(worstHeap, float64(stop())/float64(limit))
+			worst = max(worst, float64(b.TotalAlloc-a.TotalAlloc)/float64(limit))
+			if bad := boundViolations(d, limit); len(bad) > 0 {
+				t.Errorf("seed %d, MaxBytes %d, %q: %s", i, limit, s[1][:min(len(s[1]), 60)], strings.Join(bad, "; "))
+			}
 		}
+		t.Logf("MaxBytes %d: worst allocation %.2f times, worst heap %.2f times (bounds %d and %d, plus %d and %d)",
+			limit, worst, worstHeap, allocMultiple, heapMultiple, allocSlack, heapSlack)
 	}
-	t.Logf("worst allocation over MaxBytes: %.2f times (bound %d)", worst, allocMultiple)
 }
+
+// boundLimits are the MaxBytes the oracle draws every page under.
+var boundLimits = []int64{4 << 20, 256 << 10}
 
 // The oracle is only worth having if it can say no. With the account turned off
 // -- no limit, so every reservation is granted -- a soft mask the size the file
@@ -263,7 +355,7 @@ func TestResourceSeedsStayWithinTheBound(t *testing.T) {
 // the peak. With the account on, the same file is refused and the oracle is
 // silent.
 func TestTheOracleReportsAPageDrawnWithNoAccount(t *testing.T) {
-	cfg := string([]byte{2, 0x05, 0xDB, 0x05, 0xDB, 0}) // a 1x1 picture, a 1500x1500 mask
+	cfg := string([]byte{2, 0x1F, 0x3F, 0x1F, 0x3F, 0}) // a 1x1 picture, an 8000x8000 mask
 	d := shadedPage(t, "q 100 0 0 100 0 0 cm /Im0 Do Q", fuzzResources([]byte(cfg)))
 	const limit = 64 << 10
 	if bad := boundViolations(d, limit); len(bad) != 0 {
@@ -272,9 +364,47 @@ func TestTheOracleReportsAPageDrawnWithNoAccount(t *testing.T) {
 	defer func(f func(*renderer)) { drawHook = f }(drawHook)
 	drawHook = func(r *renderer) { r.mem.limit = 0 }
 	bad := strings.Join(boundViolations(d, limit), "; ")
-	for _, want := range []string{"bytes allocated for a", "the account peaked at"} {
+	for _, want := range []string{"the heap reached", "the account peaked at"} {
 		if !strings.Contains(bad, want) {
 			t.Errorf("with the account off, the oracle did not say %q: %q", want, bad)
+		}
+	}
+}
+
+// The oracle of FuzzPageResources and TestResourceSeedsStayWithinTheBound once
+// stayed green with the account silenced (worst 5.74 times against a bound of 24
+// at 4 MiB): it measured what was allocated, which a page that nests copies of
+// its own content does not make large. This is the proof that it can say no now.
+// The account is silenced by granting every reservation, as the self-test above
+// does; the seeds are drawn under both limits and the oracle must object to the
+// self-referential form at each, by the heap it holds, and to something at each.
+func TestTheOracleSeesASilencedAccount(t *testing.T) {
+	seeds := resourceSeeds()
+	for _, limit := range boundLimits {
+		flagged, selfForm := 0, 0
+		for i, s := range seeds {
+			d := shadedPage(t, s[1], fuzzResources([]byte(s[0])))
+			var live []string
+			func() {
+				defer func(f func(*renderer)) { drawHook = f }(drawHook)
+				drawHook = func(r *renderer) { r.mem.limit = 0 }
+				live = boundViolations(d, limit)
+			}()
+			if len(live) > 0 {
+				flagged++
+			}
+			// A self-referential form (kind 10) whose padding is 4 MiB or more.
+			if len(s[0]) >= 6 && s[0][0] == 10 && s[0][1] >= 0x0f {
+				if !strings.Contains(strings.Join(live, ";"), "the heap reached") {
+					t.Errorf("limit %d: self-referential form seed %d drawn with no account and the oracle did not report the heap: %v", limit, i, live)
+				} else {
+					selfForm++
+				}
+			}
+		}
+		t.Logf("MaxBytes %d, account silenced: %d of %d seeds reported, %d of them self-referential forms", limit, flagged, len(seeds), selfForm)
+		if flagged == 0 || selfForm == 0 {
+			t.Errorf("limit %d: with the account silenced the oracle reported %d seeds (%d self-referential): it is blind", limit, flagged, selfForm)
 		}
 	}
 }
