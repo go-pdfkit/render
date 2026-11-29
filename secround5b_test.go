@@ -5,6 +5,7 @@ package render
 
 import (
 	"bytes"
+	"compress/zlib"
 	"errors"
 	"image/color"
 	"testing"
@@ -170,6 +171,65 @@ func TestARowWiderThanTheCeilingIsRefused(t *testing.T) {
 	dict := reader.Dict{"BitsPerComponent": reader.Integer(16), "ColorSpace": reader.Name("DeviceRGB")}
 	if s := r.samples(dict, nil, 1<<30, 1, nil); s != nil {
 		t.Error("a row of 5e10 bits was accepted")
+	}
+	// A row the pixel ceiling alone would let through (60e6 pixels of four bytes
+	// are under 256 MiB) but whose BITS are more than the ceiling's: 2.9e9.
+	if s := r.samples(dict, nil, 60_000_000, 1, nil); s != nil {
+		t.Error("a row of 2.9e9 bits was accepted")
+	}
+}
+
+// The globals a picture names are held with it, and not used when they are
+// damaged or the account refuses them.
+func TestGlobalsAreHeldAndOnlyWholeOnes(t *testing.T) {
+	d := shadedPage(t, "", emptyResources)
+	parms := func(s *reader.Stream) reader.Dict { return reader.Dict{"JBIG2Globals": s} }
+	whole := &reader.Stream{Dict: reader.Dict{}, Raw: []byte("shared segments")}
+	if got := string(bareRenderer(d, 1<<20).globalsFrom(parms(whole))); got != "shared segments" {
+		t.Errorf("whole globals: got %q", got)
+	}
+	refused := bareRenderer(d, 1<<20)
+	refused.mem.failAt = 1
+	if got := refused.globalsFrom(parms(whole)); got != nil {
+		t.Errorf("globals the account refused were used: %q", got)
+	}
+	var z bytes.Buffer
+	zw := zlib.NewWriter(&z)
+	zw.Write(bytes.Repeat([]byte("symbol dictionary "), 400))
+	zw.Close()
+	cut := &reader.Stream{Dict: reader.Dict{"Filter": reader.Name("FlateDecode")}, Raw: z.Bytes()[:z.Len()/2]}
+	if got := bareRenderer(d, 1<<20).globalsFrom(parms(cut)); got != nil {
+		t.Errorf("damaged globals were used: %d bytes", len(got))
+	}
+}
+
+// A soft mask whose group is a picture, not a form, is no mask: the page is
+// drawn as if it had none.
+func TestASoftMaskThatIsAPictureIsNoMask(t *testing.T) {
+	d := shadedPage(t, "/GS0 gs 0 0 100 100 re f", func(w *reader.Writer) reader.Dict {
+		pic := w.Add(&reader.Stream{Dict: reader.Dict{"Filter": reader.Name("DCTDecode")}, Raw: []byte("not a jpeg")})
+		return reader.Dict{"ExtGState": reader.Dict{
+			"GS0": w.Add(reader.Dict{"SMask": reader.Dict{"S": reader.Name("Luminosity"), "G": pic}}),
+		}}
+	})
+	img, err := Page(d, 1, Options{Scale: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("pixel (50,50) = %v", img.At(50, 50))
+	wantColour(t, img, 50, 50, color.RGBA{A: 255}, 6)
+}
+
+// Images refuses a page whose FORM does not fit its account, and says so; a form
+// that fits is looked into.
+func TestImagesRefusesAFormThatDoesNotFit(t *testing.T) {
+	defer func(v int64) { imagesMaxBytes = v }(imagesMaxBytes)
+	imagesMaxBytes = 4096
+	if _, err := Images(selfForm(t, 100000), 1); !errors.Is(err, ErrTooMuchToDecode) {
+		t.Errorf("err = %v, want ErrTooMuchToDecode", err)
+	}
+	if _, err := Images(selfForm(t, 100), 1); err != nil {
+		t.Errorf("a form that fits was refused: %v", err)
 	}
 }
 

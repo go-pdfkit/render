@@ -275,14 +275,12 @@ func (r *renderer) drawType3Glyph(g *gstate, f *pdfFont, code int, resources rea
 		r.drawingProcs = append(r.drawingProcs, ref.Num)
 		defer func() { r.drawingProcs = r.drawingProcs[:len(r.drawingProcs)-1] }()
 	}
-	content, img, held, err := r.salvagedHeld(stream)
+	// (A stream that is a picture comes back with no content, and draws nothing.)
+	content, _, held, err := r.salvagedHeld(stream)
 	if err != nil {
 		return
 	}
 	defer held()
-	if img != "" {
-		return
-	}
 	inner := g.clone()
 	inner.ctm = r.glyphMatrix(g).Mul(f.fontMatrix)
 	res := f.Type3Resources()

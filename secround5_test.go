@@ -213,7 +213,9 @@ func TestATinyStepPatternCoversTheArea(t *testing.T) {
 		}
 	}
 	d := shadedPage(t, "/Pattern cs /P1 scn 10 10 60 60 re f", pattern(0.05))
-	img, r, err := renderPage(d, 1, Options{Scale: 1})
+	// A clock, so that a replay of the million cells would end by running out
+	// of time (and paint too little) instead of running for minutes.
+	img, r, err := renderPage(d, 1, Options{Scale: 1, MaxDuration: 3 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}

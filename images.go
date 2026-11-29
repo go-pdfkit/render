@@ -414,16 +414,14 @@ func (r *renderer) imagesDrawn(content []byte, res reader.Dict, depth int) []Ima
 			if !ok {
 				inner = res
 			}
-			c, img, held, err := r.salvagedHeld(st)
+			// A stream that is a picture comes back with no content: nothing to
+			// look into, and nothing different from an empty form.
+			c, _, held, err := r.salvagedHeld(st)
 			if err != nil {
 				if r.mem.over && r.refused == nil {
 					r.refused = ErrTooMuchToDecode
 					return out
 				}
-				continue
-			}
-			if img != "" {
-				held()
 				continue
 			}
 			out = append(out, r.imagesDrawn(c, inner, depth+1)...)

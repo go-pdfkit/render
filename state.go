@@ -679,12 +679,12 @@ func (r *renderer) salvaged(stream *reader.Stream) ([]byte, reader.Name, error) 
 // (ErrTooLarge) instead of drawn. release is never nil when err is nil.
 func (r *renderer) salvagedHeld(stream *reader.Stream) (data []byte, img reader.Name, release func(), err error) {
 	data, img, err = r.salvaged(stream)
-	if err != nil {
-		return nil, "", nil, err
-	}
 	n := int64(len(data))
-	if !r.reserve(n) {
-		return nil, "", nil, ErrTooLarge
+	if err != nil || !r.reserve(n) {
+		if err == nil {
+			err = ErrTooLarge
+		}
+		return nil, "", nil, err
 	}
 	return data, img, func() { r.unreserve(n) }, nil
 }
