@@ -232,3 +232,24 @@ func TestSecR4ImageStreamIsBoundedWhileItInflates(t *testing.T) {
 		t.Errorf("drawing allocated %d MiB for an account of 1 MiB", got>>20)
 	}
 }
+
+// room is what the account has left for a decoder, and what an unlimited
+// account says is nothing the decoder should be told.
+func TestSecR4RoomIsWhatTheAccountHasLeft(t *testing.T) {
+	var r renderer
+	if got := r.room(); got != 0 {
+		t.Errorf("unlimited account: room %d, want 0", got)
+	}
+	r.mem.limit, r.mem.used = 100, 30
+	if got := r.room(); got != 70 {
+		t.Errorf("room %d, want 70", got)
+	}
+	r.mem.used = 100
+	if got := r.room(); got != 1 {
+		t.Errorf("full account: room %d, want 1", got)
+	}
+	r.mem.used = 130
+	if got := r.room(); got != 1 {
+		t.Errorf("overdrawn account: room %d, want 1", got)
+	}
+}
