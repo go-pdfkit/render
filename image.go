@@ -129,9 +129,7 @@ func unitSquareBounds(m geometry.Matrix, w, h int) image.Rectangle {
 		minX, minY = math.Min(minX, p.X), math.Min(minY, p.Y)
 		maxX, maxY = math.Max(maxX, p.X), math.Max(maxY, p.Y)
 	}
-	r := image.Rect(int(math.Floor(minX)), int(math.Floor(minY)),
-		int(math.Ceil(maxX))+1, int(math.Ceil(maxY))+1)
-	return r.Intersect(image.Rect(0, 0, w, h))
+	return reach(minX, minY, maxX, maxY, w, h)
 }
 
 // maxImageBytes bounds how much memory one picture may be decoded INTO, so a

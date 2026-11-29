@@ -145,7 +145,9 @@ func renderPageWith(d *reader.Document, i int, opt Options, mk func(*renderer) d
 	if rotation == 90 || rotation == 270 {
 		wf, hf = hf, wf
 	}
-	if wf*hf > float64(opt.maxPixels()) {
+	// A NaN or an infinity (a MediaBox of 1e999 or a scale of NaN) fails
+	// every comparison, so it is refused here rather than reaching int(wf).
+	if !(wf >= 0 && hf >= 0 && wf*hf <= float64(opt.maxPixels())) {
 		return nil, nil, fmt.Errorf("render: page %d would be %.0f by %.0f pixels, past the limit of %d", i, wf, hf, opt.maxPixels())
 	}
 	w, h := int(wf), int(hf)
@@ -184,6 +186,9 @@ func renderPageWith(d *reader.Document, i int, opt Options, mk func(*renderer) d
 	}
 	if opt.MaxDuration > 0 {
 		r.deadline = clock().Add(opt.MaxDuration)
+		// The rasteriser polls this once per pixel row, so a single fill the file
+		// made enormous ends mid-way instead of after it. A row costs its width.
+		r.rz.SetStop(func() bool { return r.charge(r.img.W) })
 	}
 	start := r.initialState(box, rotation, s)
 	r.base = start.ctm
