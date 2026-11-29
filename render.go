@@ -225,6 +225,11 @@ func renderPageWith(d *reader.Document, i int, opt Options, mk func(*renderer) d
 		softMasks: map[softMaskKey][]uint8{}, iccSpaces: map[int]*space{}}
 	rr = r
 	r.mem.limit = opt.maxBytes(int64(w) * int64(h))
+	// The page's own decoded content is ONE copy, bounded above by MaxBytes and
+	// held for the whole page. It is not reserved: the account is the sum of the
+	// pieces that nest (a form inside a form, a tile inside a glyph), and this is
+	// the one piece that does not. It is a stated factor, not a leak: with it the
+	// process may hold up to twice MaxBytes of content, never depth times as much.
 	if mk != nil {
 		r.dev = mk(r)
 	}

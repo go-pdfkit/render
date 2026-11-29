@@ -114,11 +114,21 @@ func Images(d *reader.Document, i int) (_ []Image, err error) {
 		budget:    maxImagesPixels,
 		bounded:   true,
 	}
+	// The same account as [Page]: what a picture, a form's content and a JBIG2
+	// globals stream hold is reserved against one limit, which is the pixel
+	// budget at four bytes a pixel.
+	r.mem.limit = imagesMaxBytes
 	res, _ := reader.ToDict(resolve(d, page.Get("Resources")))
 	// The error is dropped for the reason [Page] drops it: it says the page
 	// itself could not be read, and the page was read a few lines above.
-	dec, _ := d.PageContentDecoded(i)
+	dec, _ := d.PageContentDecodedLimit(i, imagesMaxBytes)
+	// The reader stopped at imagesMaxBytes, and nothing is reserved yet, so the
+	// content always fits: this is the account taking it in, never a refusal.
+	r.reserve(int64(len(dec.Data)))
 	out := r.imagesDrawn(dec.Data, res, 0)
+	if r.mem.over && r.refused == nil {
+		r.refused = ErrTooMuchToDecode
+	}
 	if r.refused != nil {
 		return nil, r.refused
 	}
@@ -142,6 +152,13 @@ const maxImageDepth = 8
 // as much as a sixth of this limit, and the document that started this named
 // enough for 87 GB.
 const maxImagesPixels = 256 << 20
+
+// imagesMaxBytes is the account [Images] keeps: four bytes for every pixel of
+// the budget, which is what one call may hold at its peak.
+//
+// It is a variable so that a test can show the account refuses with a figure it
+// can reach.
+var imagesMaxBytes = int64(maxImagesPixels) * 4
 
 // ErrTooMuchToDecode says a page names more picture than [Images] will decode
 // at once. Nothing comes back with it: half the pictures of a page would be
@@ -397,11 +414,20 @@ func (r *renderer) imagesDrawn(content []byte, res reader.Dict, depth int) []Ima
 			if !ok {
 				inner = res
 			}
-			c, img, err := r.salvaged(st)
-			if err != nil || img != "" {
+			c, img, held, err := r.salvagedHeld(st)
+			if err != nil {
+				if r.mem.over && r.refused == nil {
+					r.refused = ErrTooMuchToDecode
+					return out
+				}
+				continue
+			}
+			if img != "" {
+				held()
 				continue
 			}
 			out = append(out, r.imagesDrawn(c, inner, depth+1)...)
+			held()
 			if r.refused != nil {
 				return out
 			}

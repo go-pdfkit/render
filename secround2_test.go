@@ -42,7 +42,10 @@ func TestTileCountThatWrapsAnIntIsRefused(t *testing.T) {
 		}()
 		select {
 		case r := <-done:
-			if r.ops > 64 {
+			// The count is refused as a count of tiles to replay, and the area is
+			// drawn from one cached period instead: at most (maxCellOverlap+1)
+			// cells of three operations each, never one per tile.
+			if r.ops > 3*(maxCellOverlap+1)*(maxCellOverlap+1)+16 {
 				t.Errorf("step %g: %d operations ran for a pattern whose tiles cannot be counted", step, r.ops)
 			}
 		case <-time.After(30 * time.Second):

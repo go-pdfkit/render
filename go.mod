@@ -3,13 +3,13 @@ module github.com/go-pdfkit/render
 go 1.27.4
 
 require (
-	github.com/go-gfx/gfx v0.42.1-0.20261129110435-b28ae2a7b683
+	github.com/go-gfx/gfx v0.43.1
 	github.com/go-images/jpeg v0.3.0
 	github.com/go-images/jpeg2000 v0.14.0
 	github.com/go-opentype/fonts v0.14.0
 	github.com/go-opentype/opentype v0.22.0
 	github.com/go-pdfkit/pdffont v0.4.0
-	github.com/go-pdfkit/reader v0.20.1-0.20261129111440-6224873b3676
+	github.com/go-pdfkit/reader v0.21.0
 	github.com/srwiley/oksvg v0.0.0-20221011165216-be6e8873101c
 	github.com/srwiley/rasterx v0.0.0-20210519020934-456a8d69b780
 )
