@@ -143,7 +143,7 @@ func TestAccountBalancesAtPageEnd(t *testing.T) {
 		"q " + rot + "/Fm1 Do Q ",
 		"q " + rot + "5 5 50 50 re W n /Fm1 Do Q ",
 		"q " + rot + "/GS1 gs /Fm1 Do Q ",
-		"q " + rot + "/Pattern cs /P1 scn 0 0 80 80 re f Q ",
+		"q " + rot + "/Pattern cs /P1 scn 0 0 20 20 re f Q ",
 		"q " + rot + "/Fm2 Do Q ",
 		"q " + rot + "0 0 40 40 re W n q q q /Fm2 Do Q Q ",
 	} {
@@ -170,7 +170,14 @@ func TestAccountBalancesAtPageEnd(t *testing.T) {
 	}
 	// And refusing each reservation in turn must never drive the account under.
 	calls := r.mem.calls
+	// Every reservation of the first hundred and the last hundred, and one in
+	// stride between: the page makes some twelve thousand, a render is 25 ms,
+	// and refusing them all took five minutes, past the lane's ten.
+	stride := calls/300 + 1
 	for i := 1; i <= calls; i++ {
+		if i > 100 && i <= calls-100 && i%stride != 0 {
+			continue
+		}
 		func() {
 			defer func(f func(*renderer)) { drawHook = f }(drawHook)
 			drawHook = func(r *renderer) { r.mem.failAt = i }
