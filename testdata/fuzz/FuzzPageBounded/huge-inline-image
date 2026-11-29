@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("q 100 0 0 100 0 0 cm BI /W 100000 /H 100000 /BPC 8 /CS /RGB ID abc EI Q")

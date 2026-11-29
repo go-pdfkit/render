@@ -134,6 +134,8 @@ func (u *userPath) device(m geometry.Matrix) *vector.Path {
 	}
 	u.mapped = vector.Path{}
 	out := &u.mapped
+	// A vertex a transform sent to infinity or NaN is dropped by the rasteriser
+	// itself (go-gfx/gfx), so the path is handed over as it is.
 	for _, s := range u.segs {
 		switch s.op {
 		case segMove:
@@ -166,7 +168,7 @@ func (d rasterDevice) fillPath(g *gstate, p *userPath, m geometry.Matrix, rule v
 	if r.chargePath(p) {
 		return
 	}
-	cov, ox, oy, w, h, ok := r.rz.Fill(p.device(m), rule, r.img.W, r.img.H)
+	cov, ox, oy, w, h, ok := r.fillEdges(p.device(m), rule)
 	if ok {
 		r.paintCoverage(g, g.fillPattern, cov, ox, oy, w, h, g.fill, g.fillAlpha, resources)
 	}
@@ -190,7 +192,7 @@ func (d rasterDevice) strokePath(g *gstate, p *userPath, m geometry.Matrix, reso
 	if r.chargePath(p) {
 		return
 	}
-	cov, ox, oy, w, h, ok := r.rz.StrokeWith(p.device(m), r.strokeStyle(g), r.img.W, r.img.H)
+	cov, ox, oy, w, h, ok := r.strokeEdges(p.device(m), r.strokeStyle(g))
 	if ok {
 		r.paintCoverage(g, g.strokePattern, cov, ox, oy, w, h, g.stroke, g.strokeAlpha, resources)
 	}
@@ -199,7 +201,7 @@ func (d rasterDevice) strokePath(g *gstate, p *userPath, m geometry.Matrix, reso
 func (d rasterDevice) embolden(g *gstate, p *userPath, m geometry.Matrix, width float64, resources reader.Dict) {
 	r := d.r
 	style := vector.StrokeStyle{Width: width, Cap: vector.RoundCap, Join: vector.RoundJoin}
-	if cov, ox, oy, w, h, ok := r.rz.StrokeWith(p.device(m), style, r.img.W, r.img.H); ok {
+	if cov, ox, oy, w, h, ok := r.strokeEdges(p.device(m), style); ok {
 		r.paintCoverage(g, g.fillPattern, cov, ox, oy, w, h, g.fill, g.fillAlpha, resources)
 	}
 }
@@ -215,7 +217,7 @@ func (d rasterDevice) clipPath(g *gstate, p *userPath, m geometry.Matrix, rule v
 			return
 		}
 	}
-	cov, ox, oy, w, h, ok := r.rz.Fill(p.device(m), rule, r.img.W, r.img.H)
+	cov, ox, oy, w, h, ok := r.fillEdges(p.device(m), rule)
 	r.narrow(g, cov, ox, oy, w, h, ok)
 }
 
@@ -223,7 +225,9 @@ func (d rasterDevice) image(g *gstate, s *sampled) { d.r.drawImage(g, s) }
 
 func (d rasterDevice) shade(g *gstate, sh *shading) {
 	r := d.r
-	cov, ox, oy, w, h := r.wholeClip(g)
+	// A refused grid comes back empty and zero by zero, which paints nothing.
+	cov, ox, oy, w, h, held := r.wholeClip(g)
+	defer r.unreserve(held)
 	r.paintShading(g, sh, g.ctm, cov, ox, oy, w, h, g.fillAlpha)
 }
 
@@ -235,6 +239,8 @@ type rasterGroup struct {
 	before     []uint8
 	covered    []float32
 	wasPainted []float32
+	// held is what the group is reserved for in the account.
+	held int64
 }
 
 func (d rasterDevice) beginGroup(g *gstate, ctm geometry.Matrix, box [4]float64, hasBox bool) bool {
@@ -252,6 +258,16 @@ func (d rasterDevice) beginGroup(g *gstate, ctm geometry.Matrix, box [4]float64,
 	if r.charge(w * h) {
 		return false
 	}
+	// What the group saves is reserved until endGroup puts it back: the pixels
+	// of its box, and a page of float32 when a mask is asking how much it
+	// reached.
+	held := int64(w) * int64(h) * 4
+	if r.painted != nil {
+		held += r.pageBytes(4)
+	}
+	if !r.reserve(held) {
+		return false
+	}
 	before := make([]uint8, w*h*4)
 	for y := 0; y < h; y++ {
 		from := ((region.Min.Y+y)*r.img.W + region.Min.X) * 4
@@ -259,7 +275,7 @@ func (d rasterDevice) beginGroup(g *gstate, ctm geometry.Matrix, box [4]float64,
 	}
 	// How much of the group reached each pixel, kept only when this group is
 	// itself inside a mask that asks that question.
-	grp := rasterGroup{region: region, before: before, wasPainted: r.painted}
+	grp := rasterGroup{region: region, before: before, wasPainted: r.painted, held: held}
 	if grp.wasPainted != nil {
 		grp.covered = make([]float32, r.img.W*r.img.H)
 	}
@@ -273,6 +289,7 @@ func (d rasterDevice) endGroup(g *gstate) {
 	grp := r.groups[len(r.groups)-1]
 	r.groups = r.groups[:len(r.groups)-1]
 	r.painted = grp.wasPainted
+	defer r.unreserve(grp.held)
 	region, before, covered, wasPainted := grp.region, grp.before, grp.covered, grp.wasPainted
 	w, h := region.Dx(), region.Dy()
 	for y := 0; y < h; y++ {

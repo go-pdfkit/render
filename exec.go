@@ -32,11 +32,25 @@ func (r *renderer) run(content []byte, resources reader.Dict, from gstate) {
 	mc, hideAt := r.mc, r.hideAt
 	r.mc, r.hideAt = 0, 0
 	defer func() { r.mc, r.hideAt = mc, hideAt }()
+	// stack is the states a q saved. Its depth is capped at maxSaveDepth, and
+	// skipped counts the q operators past the cap, so that the Q that closes one
+	// of them is not taken for the Q of a level that was saved.
 	stack := []gstate{}
+	skipped := 0
 	// The path is kept in user space, where the operators wrote it: the device
 	// maps it when the painting operator arrives. It is reused from one paint to
-	// the next.
+	// the next. pathHeld is what it is reserved for in the account.
 	path := &userPath{}
+	var pathHeld int64
+	// Everything this stream's states own is given back when it ends, however it
+	// ends: the state in force, every level still saved, and the path.
+	defer func() {
+		r.unreserve(g.owned)
+		for i := range stack {
+			r.unreserve(stack[i].owned)
+		}
+		r.unreserve(pathHeld)
+	}()
 	var start, current geometry.Point
 	var open bool
 	clip := noClip
@@ -57,9 +71,19 @@ func (r *renderer) run(content []byte, resources reader.Dict, from gstate) {
 		n := numbers(op.Operands)
 		switch op.Operator {
 		case "q":
-			stack = append(stack, g.clone())
+			if len(stack) >= maxSaveDepth {
+				skipped++
+				break
+			}
+			// The saved copy keeps what the state owns, and the state goes on
+			// owning nothing until it narrows or masks again.
+			stack = append(stack, *g)
+			g.owned, g.maskOwned, g.clipHeld = 0, false, 0
 		case "Q":
-			if len(stack) > 0 {
+			if skipped > 0 {
+				skipped--
+			} else if len(stack) > 0 {
+				r.unreserve(g.owned)
 				*g = stack[len(stack)-1]
 				stack = stack[:len(stack)-1]
 			}
@@ -149,8 +173,15 @@ func (r *renderer) run(content []byte, resources reader.Dict, from gstate) {
 			}
 
 		case "S", "s", "f", "F", "f*", "B", "B*", "b", "b*", "n":
-			r.paintPath(g, path, op.Operator, clip, resources, rect, isRect)
+			// Rasterising maps the path again and the rasteriser keeps edges
+			// for it, so painting is reserved for twice what the path holds.
+			if tmp := 2 * pathHeld; r.reserve(tmp) {
+				r.paintPath(g, path, op.Operator, clip, resources, rect, isRect)
+				r.unreserve(tmp)
+			}
 			path.reset()
+			r.unreserve(pathHeld)
+			pathHeld = 0
 			isRect, segments = false, 0
 			open = false
 			clip = noClip
@@ -195,6 +226,14 @@ func (r *renderer) run(content []byte, resources reader.Dict, from gstate) {
 				break
 			}
 			r.drawXObject(g, op.Operands, resources)
+		}
+		// The path under construction is the one allocation here that grows with
+		// the operators and not with the page.
+		if want := int64(len(path.segs)) * segBytes; want > pathHeld {
+			if !r.reserve(want - pathHeld) {
+				return
+			}
+			pathHeld = want
 		}
 	}
 }

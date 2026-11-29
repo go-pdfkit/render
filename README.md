@@ -164,6 +164,19 @@ got**, with `ErrTimedOut` — deliberately not a blank, because half a page is
 worth more than nothing to somebody scrolling, and the error says plainly that
 it is half.
 
+`MaxBytes` is the third bound: the most memory the page may hold at once
+beyond the image itself (clip grids, soft masks, a group's saved paper, decoded
+pictures, the path being built). Every such allocation is reserved before it is
+made and given back when its owner goes; a refused reservation ends the page at
+the next operation with `ErrTooLarge`, the image so far returned with it, as
+for `ErrTimedOut`. Zero means 256 MiB plus 16 bytes a pixel (about 400 MiB for
+A4 at 300 dpi). Decoder and rasteriser working storage is bounded by the input
+and the page, and is not counted. More than 256 `q` open at once are ignored,
+with the `Q` that closes each. A panic anywhere in drawing comes back as
+`ErrInternal` instead of leaving `Page`, `PageSVG` or `Images`; under GOOS=js a
+draw abandoned by `MaxDuration` cannot be stopped from outside, so there
+`MaxBytes` and `MaxPixels` are the bounds that hold.
+
 **Measured** on a 68-page scanned book, at load average 25 so the figures are
 pessimistic:
 

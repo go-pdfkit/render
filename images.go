@@ -94,7 +94,13 @@ type Image struct {
 // Each picture comes back once, however many of the page's forms reach it, and
 // a page that draws more picture than [maxImagesPixels] is refused whole with
 // [ErrTooMuchToDecode] rather than decoded until the machine gives out.
-func Images(d *reader.Document, i int) ([]Image, error) {
+func Images(d *reader.Document, i int) (_ []Image, err error) {
+	// A panic from a file is an error to the caller, as in [Page].
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("%w: %v", ErrInternal, p)
+		}
+	}()
 	page, err := d.Page(i)
 	if err != nil {
 		return nil, err

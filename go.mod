@@ -1,15 +1,15 @@
 module github.com/go-pdfkit/render
 
-go 1.27.1
+go 1.27.4
 
 require (
-	github.com/go-gfx/gfx v0.42.1-0.20261129061809-da9b285ae19a
+	github.com/go-gfx/gfx v0.42.1-0.20261129092831-cf3a4dd054a1
 	github.com/go-images/jpeg v0.3.0
 	github.com/go-images/jpeg2000 v0.14.0
 	github.com/go-opentype/fonts v0.14.0
 	github.com/go-opentype/opentype v0.22.0
 	github.com/go-pdfkit/pdffont v0.4.0
-	github.com/go-pdfkit/reader v0.19.1
+	github.com/go-pdfkit/reader v0.20.1-0.20261129085507-2fe1f734eac7
 	github.com/srwiley/oksvg v0.0.0-20221011165216-be6e8873101c
 	github.com/srwiley/rasterx v0.0.0-20210519020934-456a8d69b780
 )
