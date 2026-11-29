@@ -62,10 +62,9 @@ func (r *renderer) readSoftMask(entry reader.Object, g *gstate, resources reader
 			return mask
 		}
 	}
+	// A nil mask (the account would not stretch) is zero bytes, and is returned
+	// as nil below whichever way it is held.
 	mask := r.drawSoftMask(dict, form, kind, g, resources)
-	if mask == nil {
-		return nil
-	}
 	n := int64(len(mask))
 	if cacheable && len(r.softMasks) < maxCachedMasks {
 		// A cached mask is kept for the page, so it is held for the page.

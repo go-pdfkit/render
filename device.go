@@ -253,10 +253,8 @@ func (d rasterDevice) image(g *gstate, s *sampled) { d.r.drawImage(g, s) }
 
 func (d rasterDevice) shade(g *gstate, sh *shading) {
 	r := d.r
+	// A refused grid comes back empty and zero by zero, which paints nothing.
 	cov, ox, oy, w, h, held := r.wholeClip(g)
-	if cov == nil {
-		return
-	}
 	defer r.unreserve(held)
 	r.paintShading(g, sh, g.ctm, cov, ox, oy, w, h, g.fillAlpha)
 }

@@ -370,3 +370,106 @@ func TestEveryReservationMayBeRefused(t *testing.T) {
 		}
 	}
 }
+
+// totalAlloc is what the process has allocated so far, which only ever grows
+// and is not moved by the collector, so a difference is what a stretch of code
+// allocated.
+func totalAlloc() uint64 {
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return m.TotalAlloc
+}
+
+// A reservation that is refused must be followed by no allocation of its size:
+// the account says no, and the code takes the no. The page is drawn once with
+// nothing refused, noting how much had been allocated at each reservation, and
+// then once per reservation with that one refused. A page that went on to make
+// what it was refused would have allocated, by its end, the size of it more
+// than the unrefused page had by that point.
+func TestARefusedReservationIsFollowedByNoAllocation(t *testing.T) {
+	defer func(f func(*renderer)) { drawHook = f }(drawHook)
+	const slack = 24 << 10
+	for name, c := range everyReservation() {
+		build := c.build
+		if build == nil {
+			build = emptyResources
+		}
+		d := shadedPage(t, c.content, build)
+		for _, svg := range []bool{false, true} {
+			draw := func() error {
+				if !svg {
+					_, _, err := renderPage(d, 1, Options{Scale: 1})
+					return err
+				}
+				return PageSVG(d, 1, &bytes.Buffer{}, SVGOptions{RasterScale: 1, MaxDuration: time.Minute})
+			}
+			var start uint64
+			var at []uint64
+			var size []int64
+			drawHook = func(r *renderer) {
+				start = totalAlloc()
+				r.mem.probe = func(call int, n int64) {
+					at = append(at, totalAlloc()-start)
+					size = append(size, n)
+				}
+			}
+			if err := draw(); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			for k := 1; k <= len(at); k++ {
+				if size[k-1] < 20000 {
+					continue
+				}
+				drawHook = func(r *renderer) { start = totalAlloc(); r.mem.failAt = k }
+				_ = draw()
+				if got := totalAlloc() - start; got > at[k-1]+uint64(size[k-1])/2+slack {
+					t.Errorf("%s (svg %v): refusing reservation %d (%d bytes) still allocated %d by the end, %d had been by then",
+						name, svg, k, size[k-1], got, at[k-1])
+				}
+			}
+		}
+	}
+}
+
+func TestAPictureWithNoSizeCostsNothing(t *testing.T) {
+	for _, dims := range []string{"/W -5 /H 10", "/W 0 /H 10", "/W 10 /H -1"} {
+		content := "q 100 0 0 100 0 0 cm BI " + dims + " /BPC 8 /CS /G ID abc EI Q"
+		if _, err := drawBounded(t, content, nil, Options{MaxBytes: 1000}); errors.Is(err, ErrTooLarge) {
+			t.Errorf("%s: a picture with no size is not a page too large", dims)
+		}
+	}
+}
+
+func TestAPicturesMaskIsReservedToo(t *testing.T) {
+	build := func(w *reader.Writer) reader.Dict {
+		mask := w.Add(&reader.Stream{Dict: reader.Dict{
+			"Type": reader.Name("XObject"), "Subtype": reader.Name("Image"),
+			"Width": reader.Integer(2), "Height": reader.Integer(1),
+			"ColorSpace": reader.Name("DeviceGray"), "BitsPerComponent": reader.Integer(8),
+		}, Raw: []byte{0x00, 0xff}})
+		return reader.Dict{"XObject": reader.Dict{"I": w.Add(&reader.Stream{Dict: reader.Dict{
+			"Type": reader.Name("XObject"), "Subtype": reader.Name("Image"),
+			"Width": reader.Integer(2), "Height": reader.Integer(1),
+			"ColorSpace": reader.Name("DeviceGray"), "BitsPerComponent": reader.Integer(8),
+			"SMask": mask,
+		}, Raw: []byte{0x00, 0xff}})}}
+	}
+	r, err := drawBounded(t, "/I Do", build, Options{MaxBytes: 3})
+	if !errors.Is(err, ErrTooLarge) {
+		t.Errorf("err = %v: the picture is 2 bytes and its mask 2 more, which 3 does not hold (peak %d)", err, r.mem.peak)
+	}
+}
+
+func TestNothingIsDrawnOnceAReservationIsRefused(t *testing.T) {
+	// The picture is refused; the fill after it must not reach the page, and
+	// neither may the one after that.
+	content := "q 100 0 0 100 0 0 cm BI /W 100 /H 100 /BPC 8 /CS /RGB ID abc EI Q 1 0 0 rg 0 0 100 100 re f"
+	d := shadedPage(t, content, emptyResources)
+	img, err := Page(d, 1, Options{Scale: 1, MaxBytes: 1000})
+	if !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("err = %v", err)
+	}
+	if c := img.At(50, 50); c.R != 255 || c.G != 255 || c.B != 255 {
+		t.Errorf("the page was drawn on after it was refused: %v", c)
+	}
+}

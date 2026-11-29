@@ -49,6 +49,10 @@ type account struct {
 	// one numbered so: a test walks every reservation in a page and refuses each
 	// in turn, which no limit can do when two of them ask for the same size.
 	calls, failAt int
+	// probe, when set, is told each reservation as it is asked for. A test uses
+	// it to read what the process had allocated at that moment, so it can say
+	// that a refused reservation was followed by no allocation of its size.
+	probe func(call int, n int64)
 }
 
 // segBytes is what a path segment is counted as: the segment itself, doubled
@@ -65,6 +69,9 @@ func (r *renderer) reserve(n int64) bool {
 		return false
 	}
 	m.calls++
+	if m.probe != nil {
+		m.probe(m.calls, n)
+	}
 	if n < 0 || m.calls == m.failAt || (m.limit > 0 && n > m.limit-m.used) {
 		m.over = true
 		return false
