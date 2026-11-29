@@ -108,12 +108,8 @@ func fuzzResources(cfg []byte) func(w *reader.Writer) reader.Dict {
 				s.Raw = jbig2Ink
 				xo[im] = w.Add(s)
 			case 6:
-				// The reader's CCITT filter takes no limit: it grows its output
-				// to the size the dictionary names, up to its own 2^28 pixels,
-				// before the account is asked (13.8 MB a draw for 4145 by 4145,
-				// fuzzer inputs 2b64bf7e and f2e86685). That is the reader's to
-				// fix, so the picture stays within a megapixel here.
-				pw, ph = pw%1024+1, ph%1024+1
+				// reader v0.21.1 bounds CCITT output by the caller's limit, so
+				// the picture is no longer clamped: big sizes reach the filter.
 				s := picture(pw, ph, 1, "DeviceGray", 1, reader.Dict{
 					"Filter": reader.Name("CCITTFaxDecode"),
 					"DecodeParms": reader.Dict{"K": reader.Integer(-1),
