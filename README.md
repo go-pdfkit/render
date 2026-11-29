@@ -96,6 +96,10 @@ err := render.PageSVG(doc, 1, w, render.SVGOptions{
 })
 ```
 
+`Options.MaxDuration` reads the clock by cost: after every 65 536 pixels drawn
+(fills, strokes, shadings, images) and every 256 operations, so a page of a few
+huge fills stops within about one fill of its budget.
+
 On any error other than a failing writer nothing is written: the document is
 built in memory, bounded by `MaxBytes`, and handed to `w` in one call, so
 half a document never passes for a whole one.
