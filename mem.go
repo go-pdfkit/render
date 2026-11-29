@@ -4,6 +4,7 @@ import (
 	"errors"
 	"unsafe"
 
+	"github.com/go-gfx/gfx/vector"
 	"github.com/go-pdfkit/reader"
 )
 
@@ -101,6 +102,66 @@ func (r *renderer) unreserve(n int64) {
 // costs, in the int64 it cannot overflow.
 func (r *renderer) pageBytes(bytesPerPixel int64) int64 {
 	return int64(r.img.W) * int64(r.img.H) * bytesPerPixel
+}
+
+// edgeBytes is what one edge the rasteriser keeps is counted as: the edge is
+// four float64, doubled because append grows by doubling, as segBytes is.
+const edgeBytes = 64
+
+// maxEdgeBudget keeps the budget handed to the rasteriser inside an int on
+// every target.
+const maxEdgeBudget = 1 << 30
+
+// armEdges tells the rasteriser how many edges the account has room for, so a
+// path cannot make it hold more than the page may. With no limit the
+// rasteriser keeps the budget it works out from the surface.
+func (r *renderer) armEdges() int {
+	if r.mem.limit <= 0 {
+		r.rz.SetEdgeBudget(0)
+		return 0
+	}
+	n := (r.mem.limit - r.mem.used) / edgeBytes
+	if n < 1 {
+		n = 1
+	}
+	if n > maxEdgeBudget {
+		n = maxEdgeBudget
+	}
+	r.rz.SetEdgeBudget(int(n))
+	return int(n)
+}
+
+// minEdgeBudget is the least the rasteriser's own budget can be: a stop below it
+// was made by the account, not by the rasteriser's own policy.
+const minEdgeBudget = 1 << 14
+
+// settleEdges charges the edges the rasteriser holds after a paint against the
+// account, for the instant it holds them, so the peak shows them, and refuses
+// the page when the account was what stopped the path.
+func (r *renderer) settleEdges(budget int) {
+	n := int64(r.rz.EdgeCount()) * edgeBytes
+	if r.reserve(n) {
+		r.unreserve(n)
+	}
+	if budget > 0 && budget < minEdgeBudget && r.rz.Truncated() {
+		r.mem.over = true
+	}
+}
+
+// fillEdges is Rasterizer.Fill under the account.
+func (r *renderer) fillEdges(p *vector.Path, rule vector.FillRule) (cov []float64, ox, oy, w, h int, ok bool) {
+	budget := r.armEdges()
+	cov, ox, oy, w, h, ok = r.rz.Fill(p, rule, r.img.W, r.img.H)
+	r.settleEdges(budget)
+	return
+}
+
+// strokeEdges is Rasterizer.StrokeWith under the account.
+func (r *renderer) strokeEdges(p *vector.Path, style vector.StrokeStyle) (cov []float64, ox, oy, w, h int, ok bool) {
+	budget := r.armEdges()
+	cov, ox, oy, w, h, ok = r.rz.StrokeWith(p, style, r.img.W, r.img.H)
+	r.settleEdges(budget)
+	return
 }
 
 // defaultMaxBytes is the limit when Options.MaxBytes is zero: 256 MiB of

@@ -196,7 +196,7 @@ func (d rasterDevice) fillPath(g *gstate, p *userPath, m geometry.Matrix, rule v
 	if r.chargePath(p) {
 		return
 	}
-	cov, ox, oy, w, h, ok := r.rz.Fill(p.device(m), rule, r.img.W, r.img.H)
+	cov, ox, oy, w, h, ok := r.fillEdges(p.device(m), rule)
 	if ok {
 		r.paintCoverage(g, g.fillPattern, cov, ox, oy, w, h, g.fill, g.fillAlpha, resources)
 	}
@@ -220,7 +220,7 @@ func (d rasterDevice) strokePath(g *gstate, p *userPath, m geometry.Matrix, reso
 	if r.chargePath(p) {
 		return
 	}
-	cov, ox, oy, w, h, ok := r.rz.StrokeWith(p.device(m), r.strokeStyle(g), r.img.W, r.img.H)
+	cov, ox, oy, w, h, ok := r.strokeEdges(p.device(m), r.strokeStyle(g))
 	if ok {
 		r.paintCoverage(g, g.strokePattern, cov, ox, oy, w, h, g.stroke, g.strokeAlpha, resources)
 	}
@@ -229,7 +229,7 @@ func (d rasterDevice) strokePath(g *gstate, p *userPath, m geometry.Matrix, reso
 func (d rasterDevice) embolden(g *gstate, p *userPath, m geometry.Matrix, width float64, resources reader.Dict) {
 	r := d.r
 	style := vector.StrokeStyle{Width: width, Cap: vector.RoundCap, Join: vector.RoundJoin}
-	if cov, ox, oy, w, h, ok := r.rz.StrokeWith(p.device(m), style, r.img.W, r.img.H); ok {
+	if cov, ox, oy, w, h, ok := r.strokeEdges(p.device(m), style); ok {
 		r.paintCoverage(g, g.fillPattern, cov, ox, oy, w, h, g.fill, g.fillAlpha, resources)
 	}
 }
@@ -245,7 +245,7 @@ func (d rasterDevice) clipPath(g *gstate, p *userPath, m geometry.Matrix, rule v
 			return
 		}
 	}
-	cov, ox, oy, w, h, ok := r.rz.Fill(p.device(m), rule, r.img.W, r.img.H)
+	cov, ox, oy, w, h, ok := r.fillEdges(p.device(m), rule)
 	r.narrow(g, cov, ox, oy, w, h, ok)
 }
 

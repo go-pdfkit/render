@@ -3,7 +3,7 @@ module github.com/go-pdfkit/render
 go 1.27.4
 
 require (
-	github.com/go-gfx/gfx v0.42.1-0.20261129061809-da9b285ae19a
+	github.com/go-gfx/gfx v0.42.1-0.20261129092831-cf3a4dd054a1
 	github.com/go-images/jpeg v0.3.0
 	github.com/go-images/jpeg2000 v0.14.0
 	github.com/go-opentype/fonts v0.14.0

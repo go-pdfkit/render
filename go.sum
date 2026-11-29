@@ -5,6 +5,8 @@ github.com/dsnet/compress v0.0.2-0.20230904184137-39efe44ab707/go.mod h1:qssHWj6
 github.com/dsnet/golib v0.0.0-20171103203638-1ea166775780/go.mod h1:Lj+Z9rebOhdfkVLjJ8T6VcRQv3SXugXy999NBtR9aFY=
 github.com/go-gfx/gfx v0.42.1-0.20261129061809-da9b285ae19a h1:gvUvia7g/9gwn2qqnyR8QFN5FQ89Woq9Z84pHxTtp54=
 github.com/go-gfx/gfx v0.42.1-0.20261129061809-da9b285ae19a/go.mod h1:nSDWko+TjrKBWz0uu4rPWLjKcv2q2kgHOEMao6fzPKU=
+github.com/go-gfx/gfx v0.42.1-0.20261129092831-cf3a4dd054a1 h1:zKSS7X8VaXtLv4e9z31lEf+eWG0CPC4B9Z68TcBCmns=
+github.com/go-gfx/gfx v0.42.1-0.20261129092831-cf3a4dd054a1/go.mod h1:nSDWko+TjrKBWz0uu4rPWLjKcv2q2kgHOEMao6fzPKU=
 github.com/go-images/jpeg v0.3.0 h1:i6CGNbN2YNEz8stBI0hXjN6UwVGwQ9zCh8LvFeD8fHg=
 github.com/go-images/jpeg v0.3.0/go.mod h1:3eUjtNscxUULLUH88DvMN8OKTq2C0/0AjubOjAHoHHk=
 github.com/go-images/jpeg2000 v0.14.0 h1:/nH3l5r95E7OkNZCfq7gmoDQvJzVAhmSw6rd2Ifk7jo=
