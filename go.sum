@@ -3,8 +3,6 @@ github.com/andybalholm/brotli v1.3.0/go.mod h1:rzTDkvFWvIrjDXZHkuS16NPggd91W3kUS
 github.com/dsnet/compress v0.0.2-0.20230904184137-39efe44ab707 h1:2tV76y6Q9BB+NEBasnqvs7e49aEBFI8ejC89PSnWH+4=
 github.com/dsnet/compress v0.0.2-0.20230904184137-39efe44ab707/go.mod h1:qssHWj60/X5sZFNxpG4HBPDHVqxNm4DfnCKgrbZOT+s=
 github.com/dsnet/golib v0.0.0-20171103203638-1ea166775780/go.mod h1:Lj+Z9rebOhdfkVLjJ8T6VcRQv3SXugXy999NBtR9aFY=
-github.com/go-gfx/gfx v0.42.1-0.20261129061809-da9b285ae19a h1:gvUvia7g/9gwn2qqnyR8QFN5FQ89Woq9Z84pHxTtp54=
-github.com/go-gfx/gfx v0.42.1-0.20261129061809-da9b285ae19a/go.mod h1:nSDWko+TjrKBWz0uu4rPWLjKcv2q2kgHOEMao6fzPKU=
 github.com/go-gfx/gfx v0.42.1-0.20261129092831-cf3a4dd054a1 h1:zKSS7X8VaXtLv4e9z31lEf+eWG0CPC4B9Z68TcBCmns=
 github.com/go-gfx/gfx v0.42.1-0.20261129092831-cf3a4dd054a1/go.mod h1:nSDWko+TjrKBWz0uu4rPWLjKcv2q2kgHOEMao6fzPKU=
 github.com/go-images/jpeg v0.3.0 h1:i6CGNbN2YNEz8stBI0hXjN6UwVGwQ9zCh8LvFeD8fHg=

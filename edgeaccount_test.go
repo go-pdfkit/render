@@ -3,6 +3,8 @@ package render
 import (
 	"errors"
 	"testing"
+
+	"github.com/go-gfx/gfx/vector"
 )
 
 // The rasteriser keeps an edge list while it fills or strokes a path, and that
@@ -70,6 +72,34 @@ func TestARefusalByTheAccountIsNotADrawingThatLooksComplete(t *testing.T) {
 	// A path that fits in the same room is drawn.
 	if _, err := drawBounded(t, "10 10 40 40 re f", nil, Options{MaxBytes: 64 << 10}); err != nil {
 		t.Errorf("a rectangle in a small account: %v", err)
+	}
+}
+
+// settleEdges blames the account for a truncated path only when the budget it
+// armed was below the rasteriser's own floor, and not when there was no
+// account limit to arm one from.
+func TestOnlyAnAccountBudgetBelowTheFloorIsBlamedForATruncation(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		budget int
+		over   bool
+	}{
+		{"no limit, so no budget was armed", 0, false},
+		{"one below the floor", minEdgeBudget - 1, true},
+		{"at the floor, which is the rasteriser's own", minEdgeBudget, false},
+	} {
+		var r renderer
+		r.rz.SetEdgeBudget(1000)
+		p := vector.NewPath().MoveTo(0, 50).LineTo(2000, 50)
+		style := vector.StrokeStyle{Width: 200, Cap: vector.RoundCap, Join: vector.RoundJoin, Dash: []float64{0, 1}}
+		r.rz.StrokeWith(p, style, 100, 100)
+		if !r.rz.Truncated() {
+			t.Fatalf("%s: the path was not truncated", c.name)
+		}
+		r.settleEdges(c.budget)
+		if r.mem.over != c.over {
+			t.Errorf("%s: over = %v, want %v", c.name, r.mem.over, c.over)
+		}
 	}
 }
 
