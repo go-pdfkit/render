@@ -36,6 +36,15 @@ import (
 //	8 tiling pattern (flag bit 1: XStep 0; bit 0: it paints itself)
 //	9 axial shading
 //
+// kind % 14 (round 7):
+//
+//	10 form that draws itself, padded to w*h/4 bytes
+//	11 axial shading whose function is sampled, of 62 inputs
+//	12 axial shading whose function stitches 64 sampled functions with
+//	   w*h/4-byte tables (flag bit 0: all 64 are one stream)
+//	13 64 tiling patterns /P<n>x0../P<n>x63 with w*h/4-byte content (flag
+//	   bit 0: all 64 names are one stream)
+//
 // Flag bit 0 on a picture of kind 2 makes the mask the picture itself. A form
 // is also named /GS<n>, an ExtGState whose soft mask it is.
 func fuzzResources(cfg []byte) func(w *reader.Writer) reader.Dict {
@@ -61,7 +70,79 @@ func fuzzResources(cfg []byte) func(w *reader.Writer) reader.Dict {
 				size := (w*comps*bpc + 7) / 8 * h
 				return &reader.Stream{Dict: dict, Raw: make([]byte, min(size, 1<<20))}
 			}
-			switch e[0] % 11 {
+			// A stream of w*h/4 spaces stored deflated, for the kinds that decode
+			// a stream of the file's choosing again and again.
+			padded := func(prefix string) []byte {
+				var z bytes.Buffer
+				zw := zlib.NewWriter(&z)
+				_, _ = zw.Write(append([]byte(prefix), bytes.Repeat([]byte(" "), pw*ph/4)...))
+				_ = zw.Close()
+				return z.Bytes()
+			}
+			switch e[0] % 14 {
+			case 11:
+				// A sampled function of 62 inputs under a shading: one evaluation
+				// would walk 1<<62 corners.
+				var domain, size reader.Array
+				for k := 0; k < 62; k++ {
+					domain = append(domain, reader.Integer(0), reader.Integer(1))
+					size = append(size, reader.Integer(1))
+				}
+				fn := w.Add(&reader.Stream{Dict: reader.Dict{"FunctionType": reader.Integer(0),
+					"Domain": domain, "Range": nums(0, 1), "Size": size,
+					"BitsPerSample": reader.Integer(8)}, Raw: []byte{0}})
+				shd[sh] = reader.Dict{"ShadingType": reader.Integer(2), "ColorSpace": reader.Name("DeviceGray"),
+					"Coords": nums(0, 0, 100, 0), "Function": fn}
+			case 12:
+				// A stitching function of 64 sampled functions, each a stream of
+				// its own whose table inflates to w*h/4 bytes (flag bit 0: all 64
+				// name ONE stream, the shared case).
+				const parts = 64
+				table := padded("")
+				mk := func() reader.Object {
+					return w.Add(&reader.Stream{Dict: reader.Dict{"FunctionType": reader.Integer(0),
+						"Domain": nums(0, 1), "Range": nums(0, 1), "Size": reader.Array{reader.Integer(2)},
+						"BitsPerSample": reader.Integer(8), "Filter": reader.Name("FlateDecode")}, Raw: table})
+				}
+				one := mk()
+				var fns, bounds, encode reader.Array
+				for k := 0; k < parts; k++ {
+					if flags&1 != 0 {
+						fns = append(fns, one)
+					} else {
+						fns = append(fns, mk())
+					}
+					if k > 0 {
+						bounds = append(bounds, reader.Integer(k))
+					}
+					encode = append(encode, reader.Integer(0), reader.Integer(1))
+				}
+				shd[sh] = reader.Dict{"ShadingType": reader.Integer(2), "ColorSpace": reader.Name("DeviceGray"),
+					"Coords": nums(0, 0, 100, 0), "Domain": nums(0, parts),
+					"Function": reader.Dict{"FunctionType": reader.Integer(3), "Domain": nums(0, parts),
+						"Functions": fns, "Bounds": bounds, "Encode": encode}}
+			case 13:
+				// 64 tiling patterns, each a stream of its own whose content
+				// inflates to w*h/4 bytes, named /P<n>x0../P<n>x63 for a content
+				// stream that selects them one inside the next (flag bit 0: one
+				// pattern under all 64 names, the re-selected case).
+				content := padded("0 0 1 1 re f ")
+				mk := func() reader.Object {
+					return w.Add(&reader.Stream{Dict: reader.Dict{
+						"Type": reader.Name("Pattern"), "PatternType": reader.Integer(1),
+						"PaintType": reader.Integer(1), "TilingType": reader.Integer(1),
+						"Filter": reader.Name("FlateDecode"),
+						"BBox":   nums(0, 0, 10, 10), "XStep": reader.Integer(10), "YStep": reader.Integer(10)},
+						Raw: content})
+				}
+				one := mk()
+				for k := 0; k < 64; k++ {
+					if flags&1 != 0 {
+						pat[reader.Name(fmt.Sprint("P", n, "x", k))] = one
+					} else {
+						pat[reader.Name(fmt.Sprint("P", n, "x", k))] = mk()
+					}
+				}
 			case 10:
 				// A form that draws itself, its content padded to w*h/4 bytes
 				// (at most 16 MiB) and stored deflated: every level of the
@@ -261,6 +342,16 @@ func boundViolations(d *reader.Document, limit int64) []string {
 	return bad
 }
 
+// nestedScn selects the patterns /P<n>x0 to /P<n>x<count-1> one inside the
+// next, each under a q, as a page that re-selects its pattern does.
+func nestedScn(n, count int) string {
+	var b strings.Builder
+	for k := 0; k < count; k++ {
+		fmt.Fprintf(&b, "/P%dx%d scn q ", n, k)
+	}
+	return b.String()
+}
+
 // resourceSeeds are the probes of reviews two to four, as (cfg, content).
 func resourceSeeds() [][2]string {
 	e := func(kind byte, w, h uint16, flags byte) string {
@@ -292,6 +383,15 @@ func resourceSeeds() [][2]string {
 		{"", "1 j 2000 w 0 50 m " + strings.Repeat("100 50 l 0 50.001 l ", 100) + "S"},
 		{"", strings.Repeat("q 0 0 m 100 0 l 50 100 l h W n\n", 120)},
 		{"", strings.Repeat("q ", 1500)},
+		// Round 7: a sampled function of 62 inputs; a stitching function of 64
+		// sampled functions of 1 MiB tables, distinct and shared; 64 tiling
+		// patterns of 1 MiB content, selected one inside the next, distinct and
+		// shared (the re-selected pattern).
+		{e(11, 0, 0, 0), "/Sh0 sh"},
+		{e(12, 2047, 2047, 0), "/Sh0 sh"},
+		{e(12, 2047, 2047, 1), "/Sh0 sh"},
+		{e(13, 2047, 2047, 0), "/Pattern cs " + nestedScn(0, 64) + "0 0 10 10 re f"},
+		{e(13, 2047, 2047, 1), "/Pattern cs " + nestedScn(0, 64) + "0 0 10 10 re f"},
 		{"", "[0.01] 0 d 0 50 m 1000000 50 l S"},
 		{"", "0 0 m 1000000000 1000000000 -1000000000 1000000000 100 0 c f"},
 	}
@@ -391,10 +491,21 @@ func TestTheOracleSeesASilencedAccount(t *testing.T) {
 			}
 			// A self-referential form (kind 10) whose padding is 4 MiB or more.
 			if len(s[0]) >= 6 && s[0][0] == 10 && s[0][1] >= 0x0f {
-				if !strings.Contains(strings.Join(live, ";"), "the heap reached") {
-					t.Errorf("limit %d: self-referential form seed %d drawn with no account and the oracle did not report the heap: %v", limit, i, live)
+				// It decodes once now and every level shares the copy, so with the
+				// account silenced it is the account's own peak that gives it away,
+				// and not a heap of one copy per level.
+				j := strings.Join(live, ";")
+				if !strings.Contains(j, "the heap reached") && !strings.Contains(j, "the account peaked at") {
+					t.Errorf("limit %d: self-referential form seed %d drawn with no account and the oracle did not report it: %v", limit, i, live)
 				} else {
 					selfForm++
+				}
+			}
+			// Kinds 12 and 13 hold 64 distinct decoded streams at once: with the
+			// account silenced the heap shows it.
+			if len(s[0]) >= 6 && (s[0][0] == 12 || s[0][0] == 13) && s[0][5]&1 == 0 && s[0][1] >= 0x07 {
+				if !strings.Contains(strings.Join(live, ";"), "the heap reached") {
+					t.Errorf("limit %d: seed %d holds 64 decoded streams, the account silenced, and the oracle did not report the heap: %v", limit, i, live)
 				}
 			}
 		}

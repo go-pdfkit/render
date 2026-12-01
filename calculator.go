@@ -300,9 +300,9 @@ func psBinary(name string, a, b float64, st []float64) []float64 {
 	case "bitshift":
 		k := int(b)
 		if k >= 0 {
-			v = float64(int(a) << uint(minInt(k, 63)))
+			v = float64(int(a) << uint(min(k, 63)))
 		} else {
-			v = float64(int(a) >> uint(minInt(-k, 63)))
+			v = float64(int(a) >> uint(min(-k, 63)))
 		}
 	}
 	return psPush(st, v)

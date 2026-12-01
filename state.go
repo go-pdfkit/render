@@ -158,6 +158,14 @@ type renderer struct {
 	// gets a name of its own. There is no resource name to use.
 	inlines int
 
+	// decoded is the page's decode cache: see salvaged. decodedHeld is what it
+	// has reserved, given back at the page's end by dropDecoded.
+	streamCache map[*reader.Stream]*decodedStream
+	decodedHeld int64
+	// lastImageFilter is where the filter chain of the picture decodeBase read
+	// last stopped; see imageFilterOf.
+	lastImageFilter string
+
 	// drawingProcs holds the object numbers of the Type 3 glyph procedures
 	// currently being drawn, so that one cannot draw itself.
 	//
@@ -651,7 +659,56 @@ func (r *renderer) narrow(g *gstate, cov []float64, ox, oy, w, h int, ok bool) {
 // they were content. reader.Decoded keeps those in a separate field, set
 // instead of Data rather than beside it, so this reads Data and cannot reach
 // them. That is a type doing the work, not a flag anyone has to remember.
+//
+// ⛔ ONE DECODE PER OBJECT PER PAGE. Every user of a stream's decoded bytes
+// comes through here -- form and pattern content, function sample tables, soft
+// masks, glyph procedures, appearances, ICC profiles, meshes -- and the first
+// call decodes, charges the result to the account ONCE, and caches it by the
+// stream (the document hands out one *Stream per object, so the pointer is the
+// object reference). Every later call, from a `scn` that re-selects the same
+// pattern, a q/Q-saved state or a function referenced forty times, gets the same
+// slice and decodes nothing. The charge is given back at the page's end
+// (dropDecoded). Before this each use decoded and held its own copy, so the
+// bytes live were a multiple of what the account said (rounds 5 and 6).
+//
+// A failed decode is cached as well, so a damaged stream is not inflated again
+// at every use.
 func (r *renderer) salvaged(stream *reader.Stream) ([]byte, reader.Name, error) {
+	if e, ok := r.streamCache[stream]; ok {
+		return e.data, e.img, e.err
+	}
+	data, img, err := r.decodeUncached(stream)
+	if err == nil {
+		n := int64(len(data))
+		if r.reserve(n) {
+			r.decodedHeld += n
+		} else {
+			data, img, err = nil, "", ErrTooLarge
+		}
+	}
+	if r.streamCache == nil {
+		r.streamCache = map[*reader.Stream]*decodedStream{}
+	}
+	r.streamCache[stream] = &decodedStream{data: data, img: img, err: err}
+	return data, img, err
+}
+
+// decodedStream is one cached decode.
+type decodedStream struct {
+	data []byte
+	img  reader.Name
+	err  error
+}
+
+// dropDecoded gives back what the decode cache reserved, at the page's end.
+func (r *renderer) dropDecoded() {
+	r.unreserve(r.decodedHeld)
+	r.decodedHeld = 0
+	r.streamCache = nil
+}
+
+// decodeUncached is the decode itself; salvaged is the only caller.
+func (r *renderer) decodeUncached(stream *reader.Stream) ([]byte, reader.Name, error) {
 	// Bounded by what the account has left, so a form that inflates past it stops
 	// while it inflates: what it produces is never more than the account holds.
 	lim := r.room()
@@ -679,14 +736,12 @@ func (r *renderer) salvaged(stream *reader.Stream) ([]byte, reader.Name, error) 
 // (ErrTooLarge) instead of drawn. release is never nil when err is nil.
 func (r *renderer) salvagedHeld(stream *reader.Stream) (data []byte, img reader.Name, release func(), err error) {
 	data, img, err = r.salvaged(stream)
-	n := int64(len(data))
-	if err != nil || !r.reserve(n) {
-		if err == nil {
-			err = ErrTooLarge
-		}
+	if err != nil {
 		return nil, "", nil, err
 	}
-	return data, img, func() { r.unreserve(n) }, nil
+	// The copy is the cache's, charged once there: a form that draws itself holds
+	// the same slice at every level, not one copy per level.
+	return data, img, func() {}, nil
 }
 
 // named resolves one name in one resource category, in the resources in force:
