@@ -238,7 +238,7 @@ func (r *renderer) decoded(name string, object int, st *reader.Stream, res reade
 		out = append(out, Image{
 			Name:    name,
 			Object:  object,
-			Filter:  imageFilterOf(r.doc, st),
+			Filter:  r.imageFilterOf(),
 			Decoded: r.hasDecodeArray(st.Dict),
 			Stencil: bool(stencil),
 			// Expanded: raster.Image.Pix is four bytes a pixel and callers read
@@ -269,7 +269,7 @@ func (r *renderer) decoded(name string, object int, st *reader.Stream, res reade
 			// number of the picture that names it, and its own is of no use to
 			// anybody trying to pair it.
 			Object:  object,
-			Filter:  imageFilterOf(r.doc, ms),
+			Filter:  r.imageFilterOf(),
 			Decoded: r.hasDecodeArray(ms.Dict),
 			Stencil: true,
 			// Expanded: raster.Image.Pix is four bytes a pixel and callers read
@@ -327,7 +327,7 @@ func (r *renderer) inlineImage(im *reader.InlineImage, res reader.Dict) []Image 
 	return []Image{{
 		Name:    fmt.Sprintf("BI#%d", r.inlines),
 		Object:  0,
-		Filter:  imageFilterOf(r.doc, &reader.Stream{Dict: dict, Raw: im.Raw}),
+		Filter:  r.imageFilterOf(),
 		Decoded: r.hasDecodeArray(dict),
 		Stencil: bool(stencil),
 		// Expanded for the reason decoded() gives: raster.Image.Pix is four
@@ -343,11 +343,11 @@ func (r *renderer) hasDecodeArray(dict reader.Dict) bool {
 	return ok
 }
 
-// imageFilterOf names the image format a stream's filter chain stopped at, and
-// is empty when the chain ran to samples.
-func imageFilterOf(d *reader.Document, st *reader.Stream) string {
-	return string(reader.DecodeRecovering(st.Dict, st.Raw, d.Resolver()).Image)
-}
+// imageFilterOf names the image format the filter chain of the picture decodeBase
+// has just read stopped at, and is empty when the chain ran to samples. It
+// reads what decodeBase saw and decodes nothing: it used to decode the whole
+// stream a second time, outside the account, to learn one name.
+func (r *renderer) imageFilterOf() string { return r.lastImageFilter }
 
 // imagesDrawn collects the pictures a content stream draws, in the order it
 // draws them by, descending into the forms it draws.
@@ -378,9 +378,15 @@ func (r *renderer) imagesDrawn(content []byte, res reader.Dict, depth int) []Ima
 	defer func() { r.resChain = r.resChain[:len(r.resChain)-1] }()
 	// A stream that stops decoding part way is walked as far as it got, which
 	// is what this package draws; the error says nothing the operators do not.
-	ops, _ := reader.Operations(content)
+	// Scanned one operation at a time, never tokenised into a slice: an
+	// Operation is 64 bytes whatever the two bytes that wrote it.
+	scan := reader.NewContentScanner(content)
 	var out []Image
-	for _, op := range ops {
+	for {
+		op, more := scan.Next()
+		if !more {
+			break
+		}
 		if op.Operator == "BI" && op.Image != nil {
 			out = append(out, r.inlineImage(op.Image, res)...)
 			if r.refused != nil {

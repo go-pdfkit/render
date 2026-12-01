@@ -253,6 +253,7 @@ func renderPageWith(d *reader.Document, i int, opt Options, mk func(*renderer) d
 	if !opt.NoAnnotations && !r.mem.over {
 		r.drawAnnotations(page, start)
 	}
+	r.dropDecoded()
 	if r.mem.over {
 		return img, r, ErrTooLarge
 	}

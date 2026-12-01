@@ -320,6 +320,9 @@ func (r *renderer) decodeBase(dict reader.Dict, raw []byte, resources reader.Dic
 	// full.
 	dec := reader.DecodeRecoveringLimit(dict, raw, r.doc.Resolver(), r.room())
 	data, imageFilter := dec.Data, dec.Image
+	// Where the chain stopped, for the caller that lists the picture: asking
+	// again would decode the stream a second time.
+	r.lastImageFilter = string(imageFilter)
 	if len(data) == 0 {
 		return nil
 	}

@@ -42,10 +42,12 @@ func liveHeap() uint64 {
 	return m.HeapAlloc
 }
 
-// A form that draws itself nests to maxFormDepth, and each level keeps its own
-// decoded copy of the content. Each copy was bounded by room() but none was
-// reserved, so the live heap was depth times what MaxBytes allows (50.6 MiB
-// under 4 MiB, with err=nil).
+// A form that draws itself nests to maxFormDepth. Each level used to keep its
+// own decoded copy of the content, bounded by room() but not reserved, so the
+// live heap was depth times what MaxBytes allows (50.6 MiB under 4 MiB, with
+// err=nil). The page now decodes a stream once, charges that one copy, and every
+// level shares it: the account and the heap both hold ONE copy, however deep
+// the form nests, and a copy that does not fit is refused.
 func TestDecodedFormContentIsReserved(t *testing.T) {
 	const limit = 4 << 20
 	for _, tc := range []struct {
@@ -53,9 +55,9 @@ func TestDecodedFormContentIsReserved(t *testing.T) {
 		pad     int
 		refused bool
 	}{
-		{"each copy fits once", 3 << 20, true},
-		{"copies fit a few times", 700 << 10, true},
-		{"copies fit all the way down", 100 << 10, false},
+		{"one copy does not fit", 5 << 20, true},
+		{"one copy fits and is shared down every level", 3 << 20, false},
+		{"a few hundred KiB shared", 700 << 10, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := selfForm(t, tc.pad)
@@ -80,8 +82,11 @@ func TestDecodedFormContentIsReserved(t *testing.T) {
 			if r.mem.peak > limit {
 				t.Errorf("the account went past its limit: peak %d", r.mem.peak)
 			}
-			if !tc.refused && r.mem.peak < int64(tc.pad)*maxFormDepth {
-				t.Errorf("the nested copies are not in the account: peak %d for %d levels of %d", r.mem.peak, maxFormDepth, tc.pad)
+			if !tc.refused && r.mem.peak < int64(tc.pad) {
+				t.Errorf("the one copy is not in the account: peak %d for a copy of %d", r.mem.peak, tc.pad)
+			}
+			if !tc.refused && r.mem.peak > 2*int64(tc.pad) {
+				t.Errorf("the levels each hold a copy: peak %d for a copy of %d", r.mem.peak, tc.pad)
 			}
 			if r.mem.under {
 				t.Errorf("DOUBLE RELEASE")

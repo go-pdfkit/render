@@ -16,7 +16,15 @@ type sampledFn struct {
 	decode  []float64
 	n       int // outputs per sample
 	samples []byte
+	r       *renderer // whose clock a long evaluation answers to; nil outside a page
 }
+
+const (
+	// maxSampledInputs is the most inputs a sampled function may declare.
+	maxSampledInputs = 32
+	// maxMixedInputs is the most inputs one evaluation mixes two rows of.
+	maxMixedInputs = 12
+)
 
 func (f *sampledFn) outputs() int { return f.n }
 
@@ -34,7 +42,14 @@ func (r *renderer) readSampled(base functionBase, dict reader.Dict, stream *read
 	if len(sizes) == 0 || len(sizes) != len(base.domain)/2 {
 		return nil
 	}
-	f := &sampledFn{functionBase: base, n: len(base.rng) / 2, samples: data}
+	// 7.10.2 sets no limit on the number of inputs "except for possible
+	// implementation limits", and Annex C Table C.1 gives 32 as the most
+	// colorants or tint components a conforming reader must take in a DeviceN
+	// space, the one place a function of many inputs is asked for.
+	if len(sizes) > maxSampledInputs {
+		return nil
+	}
+	f := &sampledFn{functionBase: base, n: len(base.rng) / 2, samples: data, r: r}
 	total := 1
 	for _, s := range sizes {
 		if s < 1 || s > 1<<20 {
@@ -88,26 +103,48 @@ func (f *sampledFn) eval(in []float64) []float64 {
 	}
 	out := make([]float64, f.n)
 	maxValue := float64(uint64(1)<<uint(f.bps) - 1)
+	// Only an input that falls between two rows mixes two samples; one that
+	// falls on a row names it. Past maxMixedInputs of the mixing inputs the
+	// rest snap to the nearer row, so that one evaluation is never more than
+	// 1<<maxMixedInputs corners however many inputs the function declares.
+	var mixed []int
+	for i := range x {
+		if frac[i] == 0 || idx[i]+1 > f.size[i]-1 {
+			continue
+		}
+		if len(mixed) == maxMixedInputs {
+			if frac[i] >= 0.5 {
+				idx[i]++
+			}
+			continue
+		}
+		mixed = append(mixed, i)
+	}
 	// Every corner of the cell the point sits in, weighted by how near it is.
-	corners := 1 << uint(len(x))
+	corners := 1 << uint(len(mixed))
+	at := make([]int, len(x))
+	// The corners are the work of this call, and are charged to the page's
+	// clock before they are walked: a page past its deadline walks none.
+	if f.r != nil && f.r.charge(corners*f.n) {
+		corners = 0
+	}
 	for c := 0; c < corners; c++ {
 		weight := 1.0
-		at := make([]int, len(x))
-		for i := range x {
-			if c&(1<<uint(i)) != 0 {
-				at[i] = minInt(idx[i]+1, f.size[i]-1)
+		copy(at, idx)
+		for k, i := range mixed {
+			if c&(1<<uint(k)) != 0 {
+				at[i] = idx[i] + 1
 				weight *= frac[i]
 			} else {
-				at[i] = idx[i]
 				weight *= 1 - frac[i]
 			}
 		}
 		if weight == 0 {
 			continue
 		}
-		off := f.offsetOf(at)
+		off := int64(f.offsetOf(at))
 		for j := 0; j < f.n; j++ {
-			out[j] += weight * float64(f.sampleAt(off*f.n+j))
+			out[j] += weight * float64(f.sampleAt(off*int64(f.n)+int64(j)))
 		}
 	}
 	for j := 0; j < f.n; j++ {
@@ -128,13 +165,15 @@ func (f *sampledFn) offsetOf(at []int) int {
 }
 
 // sampleAt reads one number out of the packed grid.
-func (f *sampledFn) sampleAt(i int) uint64 {
-	bit := i * f.bps
+// The index is 64 bits wide: a grid of 1<<24 samples of 32 bits each is past
+// what a 32-bit int counts in bits.
+func (f *sampledFn) sampleAt(i int64) uint64 {
+	bit := i * int64(f.bps)
 	var v uint64
 	for k := 0; k < f.bps; k++ {
-		b := bit + k
+		b := bit + int64(k)
 		j := b / 8
-		if j >= len(f.samples) {
+		if j >= int64(len(f.samples)) {
 			return v << uint(f.bps-k)
 		}
 		v = v<<1 | uint64(f.samples[j]>>(7-b%8)&1)
@@ -261,13 +300,6 @@ func (f *stitching) eval(in []float64) []float64 {
 
 func maxInt(a, b int) int {
 	if a > b {
-		return a
-	}
-	return b
-}
-
-func minInt(a, b int) int {
-	if a < b {
 		return a
 	}
 	return b
