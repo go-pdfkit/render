@@ -225,6 +225,10 @@ func renderPageWith(d *reader.Document, i int, opt Options, mk func(*renderer) d
 		softMasks: map[softMaskKey][]uint8{}, iccSpaces: map[int]*space{}}
 	rr = r
 	r.mem.limit = opt.maxBytes(int64(w) * int64(h))
+	// Every decode the document makes from here to the page's end is charged to
+	// this account, including the ones made inside pdffont, which no call site
+	// here could see. The document's own budget is put back on the way out.
+	defer r.installDecodeBudget()()
 	// The page's own decoded content is ONE copy, bounded above by MaxBytes and
 	// held for the whole page. It is not reserved: the account is the sum of the
 	// pieces that nest (a form inside a form, a tile inside a glyph), and this is

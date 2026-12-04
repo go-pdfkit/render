@@ -170,8 +170,10 @@ pictures, the path being built). Every such allocation is reserved before it is
 made and given back when its owner goes; a refused reservation ends the page at
 the next operation with `ErrTooLarge`, the image so far returned with it, as
 for `ErrTimedOut`. Zero means 256 MiB plus 16 bytes a pixel (about 400 MiB for
-A4 at 300 dpi). Decoder and rasteriser working storage is bounded by the input
-and the page, and is not counted. More than 256 `q` open at once are ignored,
+A4 at 300 dpi). Every stream the page decodes, font programs and `/ToUnicode`
+maps included, is bounded in flight by the same limit through the reader's
+decode budget, and a font the page keeps is held on the account until the page
+ends. Rasteriser working storage is bounded by the page, and is not counted. More than 256 `q` open at once are ignored,
 with the `Q` that closes each. A panic anywhere in drawing comes back as
 `ErrInternal` instead of leaving `Page`, `PageSVG` or `Images`; under GOOS=js a
 draw abandoned by `MaxDuration` cannot be stopped from outside, so there

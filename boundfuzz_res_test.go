@@ -49,7 +49,7 @@ import (
 // is also named /GS<n>, an ExtGState whose soft mask it is.
 func fuzzResources(cfg []byte) func(w *reader.Writer) reader.Dict {
 	return func(w *reader.Writer) reader.Dict {
-		xo, pat, shd, egs := reader.Dict{}, reader.Dict{}, reader.Dict{}, reader.Dict{}
+		xo, pat, shd, egs, fonts := reader.Dict{}, reader.Dict{}, reader.Dict{}, reader.Dict{}, reader.Dict{}
 		for i := 0; i+6 <= len(cfg) && i < 6*8; i += 6 {
 			e := cfg[i : i+6]
 			n := i / 6
@@ -79,7 +79,27 @@ func fuzzResources(cfg []byte) func(w *reader.Writer) reader.Dict {
 				_ = zw.Close()
 				return z.Bytes()
 			}
-			switch e[0] % 14 {
+			switch e[0] % 16 {
+			case 14, 15:
+				// Round 8: a font whose program (14) or whose /ToUnicode CMap (15)
+				// is a stream inflating to w*h/4 bytes, named /F<n>. Flag bit 0
+				// writes the dictionary in place, which has no object number to
+				// cache the font by.
+				data := w.Add(&reader.Stream{Dict: reader.Dict{"Filter": reader.Name("FlateDecode")}, Raw: padded("")})
+				fd := reader.Dict{"Type": reader.Name("Font"), "Subtype": reader.Name("TrueType"),
+					"BaseFont": reader.Name("Fuzz"), "FirstChar": reader.Integer(0), "LastChar": reader.Integer(0),
+					"Widths": nums(500), "Encoding": reader.Name("WinAnsiEncoding")}
+				if e[0]%16 == 14 {
+					fd["FontDescriptor"] = w.Add(reader.Dict{"Type": reader.Name("FontDescriptor"),
+						"FontName": reader.Name("Fuzz"), "Flags": reader.Integer(32), "FontFile2": data})
+				} else {
+					fd["ToUnicode"] = data
+				}
+				if flags&1 != 0 {
+					fonts[reader.Name(fmt.Sprint("F", n))] = fd
+				} else {
+					fonts[reader.Name(fmt.Sprint("F", n))] = w.Add(fd)
+				}
 			case 11:
 				// A sampled function of 62 inputs under a shading: one evaluation
 				// would walk 1<<62 corners.
@@ -237,7 +257,7 @@ func fuzzResources(cfg []byte) func(w *reader.Writer) reader.Dict {
 						"C0": nums(0, 0, 0), "C1": nums(1, 0, 0), "N": reader.Integer(1)}}
 			}
 		}
-		return reader.Dict{"XObject": xo, "Pattern": pat, "Shading": shd, "ExtGState": egs}
+		return reader.Dict{"XObject": xo, "Pattern": pat, "Shading": shd, "ExtGState": egs, "Font": fonts}
 	}
 }
 
@@ -352,6 +372,11 @@ func nestedScn(n, count int) string {
 	return b.String()
 }
 
+// tfNested selects font /F<n> and shows a glyph, count times, each under a q.
+func tfNested(n, count int) string {
+	return strings.Repeat(fmt.Sprintf("q BT /F%d 12 Tf (a) Tj ET ", n), count)
+}
+
 // resourceSeeds are the probes of reviews two to four, as (cfg, content).
 func resourceSeeds() [][2]string {
 	e := func(kind byte, w, h uint16, flags byte) string {
@@ -392,6 +417,15 @@ func resourceSeeds() [][2]string {
 		{e(12, 2047, 2047, 1), "/Sh0 sh"},
 		{e(13, 2047, 2047, 0), "/Pattern cs " + nestedScn(0, 64) + "0 0 10 10 re f"},
 		{e(13, 2047, 2047, 1), "/Pattern cs " + nestedScn(0, 64) + "0 0 10 10 re f"},
+		// Round 8: a font program and a ToUnicode CMap of 1 MiB selected 400
+		// times under q, the font indirect and written in place.
+		{e(14, 2047, 2047, 0), tfNested(0, 400)},
+		{e(14, 2047, 2047, 1), tfNested(0, 400)},
+		{e(15, 2047, 2047, 0), tfNested(0, 400)},
+		{e(15, 2047, 2047, 1), tfNested(0, 400)},
+		// 16 MiB streams, eight distinct fonts, each selected under q.
+		{e(14, 8191, 8191, 0) + e(14, 8191, 8191, 0) + e(14, 8191, 8191, 0) + e(14, 8191, 8191, 1), tfNested(0, 20) + tfNested(1, 20) + tfNested(2, 20) + tfNested(3, 20)},
+		{e(15, 8191, 8191, 0) + e(15, 8191, 8191, 0) + e(15, 8191, 8191, 0) + e(15, 8191, 8191, 1), tfNested(0, 20) + tfNested(1, 20) + tfNested(2, 20) + tfNested(3, 20)},
 		{"", "[0.01] 0 d 0 50 m 1000000 50 l S"},
 		{"", "0 0 m 1000000000 1000000000 -1000000000 1000000000 100 0 c f"},
 	}
@@ -483,7 +517,13 @@ func TestTheOracleSeesASilencedAccount(t *testing.T) {
 			var live []string
 			func() {
 				defer func(f func(*renderer)) { drawHook = f }(drawHook)
-				drawHook = func(r *renderer) { r.mem.limit = 0 }
+				// Silenced means BOTH bounds off: the account, and the document's
+				// own budget the page installs (the second line of defence, which
+				// keeps the heap down by itself when the account is silent).
+				drawHook = func(r *renderer) {
+					r.mem.limit = 0
+					r.doc.SetDecodeBudget(reader.DecodeBudget{Limit: 1 << 30})
+				}
 				live = boundViolations(d, limit)
 			}()
 			if len(live) > 0 {

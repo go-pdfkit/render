@@ -7,6 +7,7 @@ import (
 	"github.com/go-pdfkit/pdffont"
 	"github.com/go-pdfkit/reader"
 	"math"
+	"reflect"
 )
 
 // A textState is everything a show operator reads besides the string itself.
@@ -322,5 +323,19 @@ func (r *renderer) font(o reader.Object, resources reader.Dict) *pdfFont {
 	if !ok {
 		return nil
 	}
-	return r.loadFont(dict)
+	// A font written in place has no object number to cache it by, and used to
+	// be read again at every Tf: a page of 4 million operations selecting one
+	// direct font read it 4 million times, and each read decodes its streams.
+	// The dictionary is a map the resources hold, so its identity is the key;
+	// every q-saved state that names it shares the one font.
+	key := reflect.ValueOf(dict).Pointer()
+	if f, ok := r.directFonts[key]; ok {
+		return f
+	}
+	f := r.loadFont(dict)
+	if r.directFonts == nil {
+		r.directFonts = map[uintptr]*pdfFont{}
+	}
+	r.directFonts[key] = f
+	return f
 }

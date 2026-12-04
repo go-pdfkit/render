@@ -1,14 +1,13 @@
 package render
 
 import (
+	"errors"
 	"github.com/go-gfx/gfx/geometry"
 	"github.com/go-gfx/gfx/raster"
 	"github.com/go-gfx/gfx/vector"
 	"github.com/go-pdfkit/reader"
 	"image"
 	"image/color"
-	"strconv"
-	"strings"
 	"time"
 )
 
@@ -162,6 +161,17 @@ type renderer struct {
 	// has reserved, given back at the page's end by dropDecoded.
 	streamCache map[*reader.Stream]*decodedStream
 	decodedHeld int64
+	// fontHeld is what the fonts read for this page have reserved (their
+	// program and their maps), given back at the page's end; directFonts caches
+	// a font written in place in a resource dictionary by the identity of that
+	// dictionary, so a Tf that names it again, or a hundred q-saved states that
+	// do, share one font. fontLoads counts the fonts actually read.
+	fontHeld    int64
+	directFonts map[uintptr]*pdfFont
+	fontLoads   int
+	// decodedBytes counts every byte the document's filters were about to
+	// produce for this page, through the charge hook; see chargeDecode.
+	decodedBytes int64
 	// lastImageFilter is where the filter chain of the picture decodeBase read
 	// last stopped; see imageFilterOf.
 	lastImageFilter string
@@ -705,6 +715,8 @@ func (r *renderer) dropDecoded() {
 	r.unreserve(r.decodedHeld)
 	r.decodedHeld = 0
 	r.streamCache = nil
+	r.unreserve(r.fontHeld)
+	r.fontHeld = 0
 }
 
 // decodeUncached is the decode itself; salvaged is the only caller.
@@ -713,14 +725,15 @@ func (r *renderer) decodeUncached(stream *reader.Stream) ([]byte, reader.Name, e
 	// while it inflates: what it produces is never more than the account holds.
 	lim := r.room()
 	dec := r.doc.DecodeStreamRecoveringLimit(stream, lim)
-	if lim > 0 && dec.Cause != nil && len(dec.Data) == 0 &&
-		strings.Contains(dec.Cause.Error(), "exceeds "+strconv.FormatInt(lim, 10)+" bytes") {
-		// The decode stopped AT the account's limit (the reader's own message,
-		// which carries the limit it was given): the stream is larger than the
-		// page may hold, which is a refusal, not a damaged file.
+	if lim > 0 && dec.Cause != nil && len(dec.Data) == 0 && errors.Is(dec.Cause, reader.ErrOverBudget) &&
+		!errors.Is(dec.Cause, ErrTimedOut) {
+		// The decode stopped AT the account's limit, or the page's charge hook
+		// refused it: the stream is larger than the page may hold, which is a
+		// refusal, not a damaged file.
 		r.mem.over = true
 		return nil, "", ErrTooLarge
 	}
+	r.decodeSpent(len(dec.Data))
 	if len(dec.Data) == 0 && dec.Cause != nil {
 		return nil, "", dec.Cause
 	}
