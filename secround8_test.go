@@ -2,6 +2,8 @@ package render
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -117,5 +119,57 @@ func TestADirectFontNamedAtEveryTfIsReadOnce(t *testing.T) {
 	}
 	if r.fontLoads != 1 {
 		t.Fatalf("a direct font named 50 times was read %d times", r.fontLoads)
+	}
+}
+
+// A font with a ToUnicode map and no program: what it keeps is the map alone,
+// so loadFont's first reservation is the only one that can refuse it.
+func pageWithToUnicode(t *testing.T) (*reader.Document, reader.Dict) {
+	t.Helper()
+	var cmap strings.Builder
+	cmap.WriteString("/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n")
+	cmap.WriteString("1 begincodespacerange <0000> <FFFF> endcodespacerange\n200 beginbfchar\n")
+	for i := 0; i < 200; i++ {
+		fmt.Fprintf(&cmap, "<%04X> <%04X>\n", 0x100+i, 0x4E00+i)
+	}
+	cmap.WriteString("endbfchar endcmap end end\n")
+	d := pageWithFontDict(t, "BT /F 12 Tf (a) Tj ET", func(w *reader.Writer) reader.Dict {
+		tu := w.Add(&reader.Stream{Dict: reader.Dict{}, Raw: []byte(cmap.String())})
+		return reader.Dict{"Type": reader.Name("Font"), "Subtype": reader.Name("Type1"),
+			"BaseFont": reader.Name("Helvetica"), "ToUnicode": tu}
+	})
+	p, err := d.Page(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, _ := d.GetDict(p, "Resources")
+	fonts, _ := d.GetDict(res, "Font")
+	dict, ok := reader.ToDict(resolve(d, fonts["F"]))
+	if !ok {
+		t.Fatal("the font is not there")
+	}
+	return d, dict
+}
+
+func TestWhatAFontKeepsBesideItsProgramIsOnTheAccount(t *testing.T) {
+	d, dict := pageWithToUnicode(t)
+	r := &renderer{doc: d, fonts: map[int]*pdfFont{}}
+	f := r.loadFont(dict)
+	if f == nil {
+		t.Fatal("with no limit the font must read")
+	}
+	held := f.HeldBytes()
+	if held <= 0 || r.fontHeld < held {
+		t.Fatalf("the font holds %d, the page recorded %d", held, r.fontHeld)
+	}
+	r = &renderer{doc: d, fonts: map[int]*pdfFont{}}
+	r.mem.limit = held - 1
+	if r.loadFont(dict) != nil || !r.mem.over {
+		t.Fatalf("a font whose map does not fit was granted (over %v)", r.mem.over)
+	}
+	r = &renderer{doc: d, fonts: map[int]*pdfFont{}}
+	r.mem.limit = held
+	if r.loadFont(dict) == nil {
+		t.Fatal("a font whose map fits exactly was refused")
 	}
 }
