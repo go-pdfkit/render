@@ -143,6 +143,16 @@ func (r *renderer) room() int64 {
 // (the decode cache, hold, a font), and a second reservation here would count
 // the same bytes twice. It is a ceiling on one growth, which is the most the
 // hook can say, since it is never told when a decode starts or ends.
+//
+// The real bound, stated so that nobody reads more into it: while a filter runs
+// it holds its input and its output, each at most the account's limit (the
+// reader's ceiling on one filter is that limit), so one decode in flight can
+// stand at about twice the limit ABOVE what the account holds, and the account's
+// own figure (Peak) does not include it. What the account bounds is what the page
+// KEEPS; what the process holds at the worst moment is that plus this transient,
+// plus the surfaces the page is (the coverage grids, which the limit does not
+// govern, see heapSlack in the fuzz oracle). That is why the oracle asserts a
+// stated multiple of the limit on the LIVE heap and not Peak <= limit alone.
 func (r *renderer) chargeDecode(n int64) error {
 	r.decodedBytes += n
 	if r.mem.over {

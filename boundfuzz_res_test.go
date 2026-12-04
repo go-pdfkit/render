@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
+	"math"
 	"runtime"
 	"runtime/metrics"
 	"strings"
@@ -287,7 +288,15 @@ const (
 // highest it stood above where it began. It reads runtime/metrics, which does
 // not stop the world, every 100 microseconds: a copy that lives for a
 // millisecond is seen.
-func watchHeap() (stop func() uint64) {
+//
+// The sample counts every object not yet swept, garbage included, so a page
+// that allocates and drops many short-lived buffers reads high without holding
+// anything. A sample that rises above gate is therefore confirmed: the sampler
+// runs a collection and reads again, and only what survives it is kept. What is
+// reported past gate is live heap; below gate it is the raw sample, which is
+// only ever compared with gate and logged. A gate of math.MaxUint64 never
+// confirms.
+func watchHeap(gate uint64) (stop func() uint64) {
 	sample := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
 	runtime.GC()
 	metrics.Read(sample)
@@ -298,7 +307,13 @@ func watchHeap() (stop func() uint64) {
 		var hi uint64
 		for {
 			metrics.Read(s)
-			if v := s[0].Value.Uint64(); v > hi {
+			v := s[0].Value.Uint64()
+			if v > base && v-base > gate {
+				runtime.GC()
+				metrics.Read(s)
+				v = s[0].Value.Uint64()
+			}
+			if v > hi {
 				hi = v
 			}
 			select {
@@ -325,7 +340,7 @@ func boundViolations(d *reader.Document, limit int64) []string {
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
-	stop := watchHeap()
+	stop := watchHeap(heapMultiple*uint64(limit) + heapSlack)
 	start := time.Now()
 	_, r, err := renderPage(d, 1, Options{Scale: 1, MaxBytes: limit, MaxDuration: time.Second})
 	took := time.Since(start)
@@ -461,7 +476,7 @@ func TestResourceSeedsStayWithinTheBound(t *testing.T) {
 		for i, s := range resourceSeeds() {
 			d := shadedPage(t, s[1], fuzzResources([]byte(s[0])))
 			var a, b runtime.MemStats
-			stop := watchHeap()
+			stop := watchHeap(math.MaxUint64)
 			runtime.ReadMemStats(&a)
 			_, _, _ = renderPage(d, 1, Options{Scale: 1, MaxBytes: limit, MaxDuration: time.Second})
 			runtime.ReadMemStats(&b)
