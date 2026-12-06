@@ -66,9 +66,11 @@ type Options struct {
 	// drawn by default, because a filled-in form drawn without them is a form
 	// with nothing in it.
 	NoAnnotations bool
-	// MaxDuration is how long the page may be drawn for. Zero means as long as
-	// it takes, which is what this did before there was anywhere to say
-	// otherwise.
+	// MaxDuration is how long the page may be drawn for. Zero means thirty
+	// seconds ([defaultMaxDuration]); a negative value means as long as it
+	// takes, which is what zero meant before round 11 of the security review
+	// found that nothing but the operation count (4 million, each able to fill
+	// the page) then bounded the work of a file somebody else wrote.
 	//
 	// Some pages take a very long time. Of 59 432 corpus pages drawn at half
 	// as much again as their own size, 1 131 were still going after twenty
@@ -249,8 +251,15 @@ func renderPageWith(d *reader.Document, i int, opt Options, mk func(*renderer) d
 	if !opt.AllLayers {
 		r.oc = readOptional(d)
 	}
-	if opt.MaxDuration > 0 {
+	// Zero is the default bound, not no bound: with none, only maxOperations
+	// (4 million operations, each of which may fill a whole page) limited the
+	// work, which is hours. A negative duration is the caller's explicit choice
+	// to draw as long as it takes.
+	switch {
+	case opt.MaxDuration > 0:
 		r.deadline = clock().Add(opt.MaxDuration)
+	case opt.MaxDuration == 0:
+		r.deadline = clock().Add(defaultMaxDuration)
 	}
 	// The rasteriser polls this once per pixel row, so a single fill the file
 	// made enormous ends mid-way instead of after it. A row costs its width.

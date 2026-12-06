@@ -162,7 +162,9 @@ caller drawing an untrusted file needs: one caps what comes out, the other
 caps the work of making it. ⛔ On a timeout the page comes back **as far as it
 got**, with `ErrTimedOut` — deliberately not a blank, because half a page is
 worth more than nothing to somebody scrolling, and the error says plainly that
-it is half.
+it is half. Zero `MaxDuration` is thirty seconds, not no limit (nothing else bounds
+the work of a hostile page: 4 million operations can each fill it); a negative
+value is the explicit choice to draw as long as it takes.
 
 `MaxBytes` is the third bound: the most memory the page may hold at once
 beyond the image itself (clip grids, soft masks, a group's saved paper, decoded

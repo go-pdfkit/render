@@ -381,6 +381,9 @@ const maxFormDepth = 12
 // maxOperations bounds how much one page may be asked to draw.
 const maxOperations = 1 << 22
 
+// defaultMaxDuration is the deadline of a page whose caller set none.
+const defaultMaxDuration = 30 * time.Second
+
 // paint puts one coverage grid on the page in one colour, through the clip.
 func (r *renderer) paint(g *gstate, cov []float64, ox, oy, w, h int, c color.RGBA, alpha float64) {
 	if len(cov) == 0 || alpha <= 0 {
