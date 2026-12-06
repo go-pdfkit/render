@@ -3,8 +3,8 @@ package render
 import (
 	"runtime"
 	"runtime/debug"
+	"runtime/metrics"
 	"testing"
-	"time"
 )
 
 // The sampler counts what is not yet collected. A draw that allocates a great
@@ -15,9 +15,19 @@ func TestWatchHeapCountsLiveBytesNotGarbage(t *testing.T) {
 	defer debug.SetGCPercent(prev)
 	const chunk, rounds = 1 << 20, 64
 	var sink []byte
+	// The looks are taken by the test itself, one after each allocation, and
+	// not by a sampler running beside it: a sampler that is starved on a loaded
+	// machine reads after the churn has allocated many more chunks than it
+	// looked at, and what it reports then depends on the scheduler. Here the
+	// sequence is fixed, whatever the load.
 	churn := func(keep bool) uint64 {
-		stop := watchHeap(8 << 20)
+		const gate = 8 << 20
+		s := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+		runtime.GC()
+		metrics.Read(s)
+		base := s[0].Value.Uint64()
 		var held [][]byte
+		var hi uint64
 		for i := 0; i < rounds; i++ {
 			b := make([]byte, chunk)
 			b[0] = byte(i)
@@ -26,11 +36,15 @@ func TestWatchHeapCountsLiveBytesNotGarbage(t *testing.T) {
 			} else {
 				sink = b
 			}
-			time.Sleep(300 * time.Microsecond) // the sampler gets to look
+			if v := confirmedHeap(s, base, gate); v > hi {
+				hi = v
+			}
 		}
-		got := stop()
 		runtime.KeepAlive(held)
-		return got
+		if hi > base {
+			return hi - base
+		}
+		return 0
 	}
 	// A sampler that never confirmed would read all 64 MiB of garbage; one that
 	// does reads what the churn allocated between its collection and its read

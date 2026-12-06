@@ -382,7 +382,12 @@ const maxFormDepth = 12
 const maxOperations = 1 << 22
 
 // defaultMaxDuration is the deadline of a page whose caller set none.
-const defaultMaxDuration = 30 * time.Second
+const defaultDeadline = 30 * time.Second
+
+// defaultMaxDuration is a variable only so that this package's own tests can
+// draw pages that are slow under emulation without a deadline; nothing else
+// assigns it.
+var defaultMaxDuration = defaultDeadline
 
 // paint puts one coverage grid on the page in one colour, through the clip.
 func (r *renderer) paint(g *gstate, cov []float64, ox, oy, w, h int, c color.RGBA, alpha float64) {

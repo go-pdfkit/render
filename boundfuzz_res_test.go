@@ -290,6 +290,20 @@ const (
 	allocSlack   = 24 << 20
 )
 
+// confirmedHeap is one look at the heap: it reads the objects-not-yet-swept
+// count and, when that stands more than gate above base, collects and reads
+// again, so that what is returned past gate is live heap.
+func confirmedHeap(s []metrics.Sample, base, gate uint64) uint64 {
+	metrics.Read(s)
+	v := s[0].Value.Uint64()
+	if v > base && v-base > gate {
+		runtime.GC()
+		metrics.Read(s)
+		v = s[0].Value.Uint64()
+	}
+	return v
+}
+
 // watchHeap samples the heap while a page draws and returns, from stop, the
 // highest it stood above where it began. It reads runtime/metrics, which does
 // not stop the world, every 100 microseconds: a copy that lives for a
@@ -303,6 +317,8 @@ const (
 // only ever compared with gate and logged. A gate of math.MaxUint64 never
 // confirms.
 func watchHeap(gate uint64) (stop func() uint64) {
+	// (the body of one look is confirmedHeap, which a test can also call
+	// itself, in step with its own allocations)
 	sample := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
 	runtime.GC()
 	metrics.Read(sample)
@@ -312,14 +328,7 @@ func watchHeap(gate uint64) (stop func() uint64) {
 		s := []metrics.Sample{{Name: sample[0].Name}}
 		var hi uint64
 		for {
-			metrics.Read(s)
-			v := s[0].Value.Uint64()
-			if v > base && v-base > gate {
-				runtime.GC()
-				metrics.Read(s)
-				v = s[0].Value.Uint64()
-			}
-			if v > hi {
+			if v := confirmedHeap(s, base, gate); v > hi {
 				hi = v
 			}
 			select {

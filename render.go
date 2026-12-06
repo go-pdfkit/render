@@ -258,7 +258,7 @@ func renderPageWith(d *reader.Document, i int, opt Options, mk func(*renderer) d
 	switch {
 	case opt.MaxDuration > 0:
 		r.deadline = clock().Add(opt.MaxDuration)
-	case opt.MaxDuration == 0:
+	case opt.MaxDuration == 0 && defaultMaxDuration > 0:
 		r.deadline = clock().Add(defaultMaxDuration)
 	}
 	// The rasteriser polls this once per pixel row, so a single fill the file
