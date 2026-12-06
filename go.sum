@@ -13,10 +13,10 @@ github.com/go-opentype/fonts v0.14.0 h1:WHw7k9gkHT1pu9B2yyvd0FWyQqn/4NKFQoKhvMYt
 github.com/go-opentype/fonts v0.14.0/go.mod h1:od2QcmdpKo7QCqo6Jb16y4GULk+h2Hhfq6x3xfvn62Q=
 github.com/go-opentype/opentype v0.22.0 h1:AWxuNf8g6F5lFZ6wrp0Z097yrNANbE0F4b+etGtaWtI=
 github.com/go-opentype/opentype v0.22.0/go.mod h1:xzFnB0oUWXuU1AxQl0CgtQpV8iWY7f5/RRGc9diiBZs=
-github.com/go-pdfkit/pdffont v0.4.1-0.20261205211829-6868c3ae9ae5 h1:ep32XU4m+5KZL3jssYXlSBEFPkWkKiGpDWcbQK3OzpM=
-github.com/go-pdfkit/pdffont v0.4.1-0.20261205211829-6868c3ae9ae5/go.mod h1:e8Oh9BoKK8rKsLjuE+4HqQR5M2/dkNMW+E6CU3RYFGE=
-github.com/go-pdfkit/reader v0.22.1-0.20261205210842-c411ea16dabd h1:CCtTvId6EoN9H/Fss0OzwYm1E4j/J9EvCbjLeJH5Xk8=
-github.com/go-pdfkit/reader v0.22.1-0.20261205210842-c411ea16dabd/go.mod h1:aNiWBqKC1okVwZejagS3vgE18gc3hTw2c5VCi1LN/Sw=
+github.com/go-pdfkit/pdffont v0.4.1-0.20261206002214-8734767e3b43 h1:dQfD7sTBuiPsl/X62PAnbyJWVkqUR5qV8EJhmL+DTpY=
+github.com/go-pdfkit/pdffont v0.4.1-0.20261206002214-8734767e3b43/go.mod h1:TsTbCntgwiBONH5L4QFrshTh86nUJKvWSx5Fct+7j2k=
+github.com/go-pdfkit/reader v0.22.1-0.20261206000134-939e415d46db h1:5FP+oMdIA/nYY1IyIQSw7sr1RMy9xZcA7ck6r6n0NzQ=
+github.com/go-pdfkit/reader v0.22.1-0.20261206000134-939e415d46db/go.mod h1:aNiWBqKC1okVwZejagS3vgE18gc3hTw2c5VCi1LN/Sw=
 github.com/go-simd/highway v0.0.14 h1:O3HPG00qgLGlrQyYBlMGyLYsuzZrqHA4+XNptPjV5gs=
 github.com/go-simd/highway v0.0.14/go.mod h1:t5XBPxqa10Lnj0frQS7Ur0JaN+/CckEmm5HXrqBDxXA=
 github.com/google/go-cmp v0.5.5/go.mod h1:v8dTdLbMG2kIc/vJvl+f65V22dbkXbowE6jgT/gNBxE=

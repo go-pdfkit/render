@@ -45,6 +45,15 @@ type Options struct {
 	// rasteriser allocate for their own working storage is not in the count: it
 	// is bounded by the size of the input and by the size of the page.
 	//
+	// The live heap is NOT bounded by MaxBytes alone. The page's decoded content
+	// stands up to twice (held once, copied once while parsed), the coverage
+	// grids add sixteen bytes per pixel of the page (fill and stroke) which
+	// MaxPixels bounds and MaxBytes does not count, and the decoders' and
+	// rasteriser's working storage is uncounted. The suite asserts 8*MaxBytes +
+	// 20 MiB on small pages (worst measured 13 times at MaxBytes 4 MiB, on a
+	// seed whose own working storage dominates); a large page adds its own
+	// sixteen bytes per pixel.
+	//
 	// Time is bounded separately, by MaxDuration, and under GOOS=js a caller
 	// cannot rely on abandoning a draw that has gone on too long: there is no
 	// other thread to abandon it to, and a goroutine left running keeps the one

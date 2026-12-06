@@ -279,6 +279,12 @@ const allocMultiple = 24
 // 256 KiB pass possible at all, and they are small beside the 24 MiB a
 // self-referential form reaches with the account silenced.
 const (
+	// 8 and not the 2 the content copies alone would give: tightened to 2 in
+	// round 10 it passed the resource seeds (5.5 times worst) and failed
+	// FuzzPageResources seed 34, whose live heap is 54.3 MB at MaxBytes 4 MiB
+	// (13 times), because the decoders' and the rasteriser's own working
+	// storage is outside the account (see Options.MaxBytes). It stays 8 until
+	// that storage is charged.
 	heapMultiple = 8
 	heapSlack    = 20 << 20 // a page's coverage grids (float64 per pixel, fill and stroke) and one curve at the flattener's cap: 19.1 MB measured, fuzzer input 0b9a853d
 	allocSlack   = 24 << 20
