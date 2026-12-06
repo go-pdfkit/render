@@ -318,7 +318,11 @@ func (r *renderer) decodeBase(dict reader.Dict, raw []byte, resources reader.Dic
 	// The filter chain is stopped by what the account has left, so a stream that
 	// inflates past it ends while it inflates and not after it has been held in
 	// full.
-	dec := reader.DecodeRecoveringLimit(dict, raw, r.doc.Resolver(), r.room())
+	//
+	// Not cached, so it is charged by what it costs: the document's budget (limit
+	// and charge hook) bounds it in flight, and the clock is read after it.
+	dec := reader.DecodeRecoveringBudget(dict, raw, r.doc.Resolver(), r.decodeBudget())
+	r.decodeSpent(len(dec.Data))
 	data, imageFilter := dec.Data, dec.Image
 	// Where the chain stopped, for the caller that lists the picture: asking
 	// again would decode the stream a second time.

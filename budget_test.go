@@ -42,7 +42,7 @@ func TestAPageMayBeGivenOnlySoLong(t *testing.T) {
 	// 11.3 s of emulated time for the same correct code. Measured here, a 50 ms
 	// budget over 40 000 rectangles comes back in a ninth of the whole draw.
 	whole := time.Now()
-	if _, err := Page(slowPage(t, rects), 1, Options{Scale: 1}); err != nil {
+	if _, err := Page(slowPage(t, rects), 1, Options{Scale: 1, MaxDuration: -1}); err != nil {
 		t.Fatal(err)
 	}
 	unbounded := time.Since(whole)
@@ -71,7 +71,7 @@ func TestAPageGivenNoLimitIsDrawnWhole(t *testing.T) {
 	// Zero means as long as it takes, which is what this did before there was
 	// anywhere to say otherwise.
 	d := slowPage(t, 200)
-	img, err := Page(d, 1, Options{Scale: 1})
+	img, err := Page(d, 1, Options{Scale: 1, MaxDuration: -1})
 	if err != nil {
 		t.Fatal(err)
 	}
