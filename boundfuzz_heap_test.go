@@ -32,7 +32,12 @@ func TestWatchHeapCountsLiveBytesNotGarbage(t *testing.T) {
 		runtime.KeepAlive(held)
 		return got
 	}
-	if got := churn(false); got > 16<<20 {
+	// A sampler that never confirmed would read all 64 MiB of garbage; one that
+	// does reads what the churn allocated between its collection and its read
+	// (a few chunks, more when the machine is loaded: 17.8 MB was measured on a
+	// shared machine against the 16 MB this once asserted). Half of what was
+	// allocated separates the two with a wide margin on either side.
+	if got := churn(false); got > rounds*chunk/2 {
 		t.Errorf("garbage read as live: %d bytes held after the draw, one chunk kept", got)
 	}
 	runtime.GC()

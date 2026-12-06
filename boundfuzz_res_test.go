@@ -563,10 +563,21 @@ func TestTheOracleSeesASilencedAccount(t *testing.T) {
 				}
 			}
 			// Kinds 12 and 13 hold 64 distinct decoded streams at once: with the
-			// account silenced the heap shows it.
+			// account silenced the oracle must say so. It has three independent
+			// ways to: the account's own peak and the total allocated (both
+			// counted, so deterministic) and the heap sampled while the page
+			// draws. The heap report alone was asserted before, and it depends on
+			// GC timing and on the sampler getting the CPU while the draw runs: it
+			// failed twice on riscv64 under qemu (limit 4194304, seed 27) where the
+			// oracle had reported "account peaked 32506259 ... 170530208 allocated
+			// (40.7x)". Any of the three is a detection, which is what this test
+			// is about; the heap report itself stays asserted, on a page whose
+			// copy lives for the whole draw, by
+			// TestTheOracleReportsAPageDrawnWithNoAccount.
 			if len(s[0]) >= 6 && (s[0][0] == 12 || s[0][0] == 13) && s[0][5]&1 == 0 && s[0][1] >= 0x07 {
-				if !strings.Contains(strings.Join(live, ";"), "the heap reached") {
-					t.Errorf("limit %d: seed %d holds 64 decoded streams, the account silenced, and the oracle did not report the heap: %v", limit, i, live)
+				j := strings.Join(live, ";")
+				if !strings.Contains(j, "the heap reached") && !strings.Contains(j, "the account peaked at") && !strings.Contains(j, "bytes allocated for a") {
+					t.Errorf("limit %d: seed %d holds 64 decoded streams, the account silenced, and the oracle reported nothing: %v", limit, i, live)
 				}
 			}
 		}
