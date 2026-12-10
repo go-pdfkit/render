@@ -67,6 +67,9 @@ func TestImagesAndShadingsChargeTheClockToo(t *testing.T) {
 		"Width": reader.Integer(1), "Height": reader.Integer(1),
 		"BitsPerComponent": reader.Integer(8), "ColorSpace": reader.Name("DeviceRGB"),
 	}, []byte{255, 0, 0}, "")
+	// The first draw of a document also reads the clock for the objects the
+	// reader scans (its account is the hook's); measure the cadence on a warm one.
+	clockReads(t, img, 1)
 	if small, big := clockReads(t, img, 1), clockReads(t, img, 20); big-small < 2 {
 		t.Errorf("a 400x400 image read the clock %d times against %d for a 20x20 one", big, small)
 	}
@@ -78,6 +81,7 @@ func TestImagesAndShadingsChargeTheClockToo(t *testing.T) {
 			"Extend":   reader.Array{reader.Bool(true), reader.Bool(true)},
 		})}}
 	})
+	clockReads(t, sh, 1)
 	if small, big := clockReads(t, sh, 1), clockReads(t, sh, 10); big-small < 8 {
 		t.Errorf("a 1000x1000 shading read the clock %d times against %d for a 100x100 one", big, small)
 	}

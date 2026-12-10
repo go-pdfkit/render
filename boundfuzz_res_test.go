@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
+	"math"
 	"runtime"
 	"runtime/metrics"
 	"strings"
@@ -49,7 +50,7 @@ import (
 // is also named /GS<n>, an ExtGState whose soft mask it is.
 func fuzzResources(cfg []byte) func(w *reader.Writer) reader.Dict {
 	return func(w *reader.Writer) reader.Dict {
-		xo, pat, shd, egs := reader.Dict{}, reader.Dict{}, reader.Dict{}, reader.Dict{}
+		xo, pat, shd, egs, fonts := reader.Dict{}, reader.Dict{}, reader.Dict{}, reader.Dict{}, reader.Dict{}
 		for i := 0; i+6 <= len(cfg) && i < 6*8; i += 6 {
 			e := cfg[i : i+6]
 			n := i / 6
@@ -79,7 +80,27 @@ func fuzzResources(cfg []byte) func(w *reader.Writer) reader.Dict {
 				_ = zw.Close()
 				return z.Bytes()
 			}
-			switch e[0] % 14 {
+			switch e[0] % 16 {
+			case 14, 15:
+				// Round 8: a font whose program (14) or whose /ToUnicode CMap (15)
+				// is a stream inflating to w*h/4 bytes, named /F<n>. Flag bit 0
+				// writes the dictionary in place, which has no object number to
+				// cache the font by.
+				data := w.Add(&reader.Stream{Dict: reader.Dict{"Filter": reader.Name("FlateDecode")}, Raw: padded("")})
+				fd := reader.Dict{"Type": reader.Name("Font"), "Subtype": reader.Name("TrueType"),
+					"BaseFont": reader.Name("Fuzz"), "FirstChar": reader.Integer(0), "LastChar": reader.Integer(0),
+					"Widths": nums(500), "Encoding": reader.Name("WinAnsiEncoding")}
+				if e[0]%16 == 14 {
+					fd["FontDescriptor"] = w.Add(reader.Dict{"Type": reader.Name("FontDescriptor"),
+						"FontName": reader.Name("Fuzz"), "Flags": reader.Integer(32), "FontFile2": data})
+				} else {
+					fd["ToUnicode"] = data
+				}
+				if flags&1 != 0 {
+					fonts[reader.Name(fmt.Sprint("F", n))] = fd
+				} else {
+					fonts[reader.Name(fmt.Sprint("F", n))] = w.Add(fd)
+				}
 			case 11:
 				// A sampled function of 62 inputs under a shading: one evaluation
 				// would walk 1<<62 corners.
@@ -237,7 +258,7 @@ func fuzzResources(cfg []byte) func(w *reader.Writer) reader.Dict {
 						"C0": nums(0, 0, 0), "C1": nums(1, 0, 0), "N": reader.Integer(1)}}
 			}
 		}
-		return reader.Dict{"XObject": xo, "Pattern": pat, "Shading": shd, "ExtGState": egs}
+		return reader.Dict{"XObject": xo, "Pattern": pat, "Shading": shd, "ExtGState": egs, "Font": fonts}
 	}
 }
 
@@ -258,16 +279,46 @@ const allocMultiple = 24
 // 256 KiB pass possible at all, and they are small beside the 24 MiB a
 // self-referential form reaches with the account silenced.
 const (
+	// 8 and not the 2 the content copies alone would give: tightened to 2 in
+	// round 10 it passed the resource seeds (5.5 times worst) and failed
+	// FuzzPageResources seed 34, whose live heap is 54.3 MB at MaxBytes 4 MiB
+	// (13 times), because the decoders' and the rasteriser's own working
+	// storage is outside the account (see Options.MaxBytes). It stays 8 until
+	// that storage is charged.
 	heapMultiple = 8
 	heapSlack    = 20 << 20 // a page's coverage grids (float64 per pixel, fill and stroke) and one curve at the flattener's cap: 19.1 MB measured, fuzzer input 0b9a853d
 	allocSlack   = 24 << 20
 )
 
+// confirmedHeap is one look at the heap: it reads the objects-not-yet-swept
+// count and, when that stands more than gate above base, collects and reads
+// again, so that what is returned past gate is live heap.
+func confirmedHeap(s []metrics.Sample, base, gate uint64) uint64 {
+	metrics.Read(s)
+	v := s[0].Value.Uint64()
+	if v > base && v-base > gate {
+		runtime.GC()
+		metrics.Read(s)
+		v = s[0].Value.Uint64()
+	}
+	return v
+}
+
 // watchHeap samples the heap while a page draws and returns, from stop, the
 // highest it stood above where it began. It reads runtime/metrics, which does
 // not stop the world, every 100 microseconds: a copy that lives for a
 // millisecond is seen.
-func watchHeap() (stop func() uint64) {
+//
+// The sample counts every object not yet swept, garbage included, so a page
+// that allocates and drops many short-lived buffers reads high without holding
+// anything. A sample that rises above gate is therefore confirmed: the sampler
+// runs a collection and reads again, and only what survives it is kept. What is
+// reported past gate is live heap; below gate it is the raw sample, which is
+// only ever compared with gate and logged. A gate of math.MaxUint64 never
+// confirms.
+func watchHeap(gate uint64) (stop func() uint64) {
+	// (the body of one look is confirmedHeap, which a test can also call
+	// itself, in step with its own allocations)
 	sample := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
 	runtime.GC()
 	metrics.Read(sample)
@@ -277,8 +328,7 @@ func watchHeap() (stop func() uint64) {
 		s := []metrics.Sample{{Name: sample[0].Name}}
 		var hi uint64
 		for {
-			metrics.Read(s)
-			if v := s[0].Value.Uint64(); v > hi {
+			if v := confirmedHeap(s, base, gate); v > hi {
 				hi = v
 			}
 			select {
@@ -305,7 +355,7 @@ func boundViolations(d *reader.Document, limit int64) []string {
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
-	stop := watchHeap()
+	stop := watchHeap(heapMultiple*uint64(limit) + heapSlack)
 	start := time.Now()
 	_, r, err := renderPage(d, 1, Options{Scale: 1, MaxBytes: limit, MaxDuration: time.Second})
 	took := time.Since(start)
@@ -352,6 +402,11 @@ func nestedScn(n, count int) string {
 	return b.String()
 }
 
+// tfNested selects font /F<n> and shows a glyph, count times, each under a q.
+func tfNested(n, count int) string {
+	return strings.Repeat(fmt.Sprintf("q BT /F%d 12 Tf (a) Tj ET ", n), count)
+}
+
 // resourceSeeds are the probes of reviews two to four, as (cfg, content).
 func resourceSeeds() [][2]string {
 	e := func(kind byte, w, h uint16, flags byte) string {
@@ -392,6 +447,15 @@ func resourceSeeds() [][2]string {
 		{e(12, 2047, 2047, 1), "/Sh0 sh"},
 		{e(13, 2047, 2047, 0), "/Pattern cs " + nestedScn(0, 64) + "0 0 10 10 re f"},
 		{e(13, 2047, 2047, 1), "/Pattern cs " + nestedScn(0, 64) + "0 0 10 10 re f"},
+		// Round 8: a font program and a ToUnicode CMap of 1 MiB selected 400
+		// times under q, the font indirect and written in place.
+		{e(14, 2047, 2047, 0), tfNested(0, 400)},
+		{e(14, 2047, 2047, 1), tfNested(0, 400)},
+		{e(15, 2047, 2047, 0), tfNested(0, 400)},
+		{e(15, 2047, 2047, 1), tfNested(0, 400)},
+		// 16 MiB streams, eight distinct fonts, each selected under q.
+		{e(14, 8191, 8191, 0) + e(14, 8191, 8191, 0) + e(14, 8191, 8191, 0) + e(14, 8191, 8191, 1), tfNested(0, 20) + tfNested(1, 20) + tfNested(2, 20) + tfNested(3, 20)},
+		{e(15, 8191, 8191, 0) + e(15, 8191, 8191, 0) + e(15, 8191, 8191, 0) + e(15, 8191, 8191, 1), tfNested(0, 20) + tfNested(1, 20) + tfNested(2, 20) + tfNested(3, 20)},
 		{"", "[0.01] 0 d 0 50 m 1000000 50 l S"},
 		{"", "0 0 m 1000000000 1000000000 -1000000000 1000000000 100 0 c f"},
 	}
@@ -427,7 +491,7 @@ func TestResourceSeedsStayWithinTheBound(t *testing.T) {
 		for i, s := range resourceSeeds() {
 			d := shadedPage(t, s[1], fuzzResources([]byte(s[0])))
 			var a, b runtime.MemStats
-			stop := watchHeap()
+			stop := watchHeap(math.MaxUint64)
 			runtime.ReadMemStats(&a)
 			_, _, _ = renderPage(d, 1, Options{Scale: 1, MaxBytes: limit, MaxDuration: time.Second})
 			runtime.ReadMemStats(&b)
@@ -483,7 +547,13 @@ func TestTheOracleSeesASilencedAccount(t *testing.T) {
 			var live []string
 			func() {
 				defer func(f func(*renderer)) { drawHook = f }(drawHook)
-				drawHook = func(r *renderer) { r.mem.limit = 0 }
+				// Silenced means BOTH bounds off: the account, and the document's
+				// own budget the page installs (the second line of defence, which
+				// keeps the heap down by itself when the account is silent).
+				drawHook = func(r *renderer) {
+					r.mem.limit = 0
+					r.doc.SetDecodeBudget(reader.DecodeBudget{Limit: 1 << 30})
+				}
 				live = boundViolations(d, limit)
 			}()
 			if len(live) > 0 {
@@ -502,10 +572,21 @@ func TestTheOracleSeesASilencedAccount(t *testing.T) {
 				}
 			}
 			// Kinds 12 and 13 hold 64 distinct decoded streams at once: with the
-			// account silenced the heap shows it.
+			// account silenced the oracle must say so. It has three independent
+			// ways to: the account's own peak and the total allocated (both
+			// counted, so deterministic) and the heap sampled while the page
+			// draws. The heap report alone was asserted before, and it depends on
+			// GC timing and on the sampler getting the CPU while the draw runs: it
+			// failed twice on riscv64 under qemu (limit 4194304, seed 27) where the
+			// oracle had reported "account peaked 32506259 ... 170530208 allocated
+			// (40.7x)". Any of the three is a detection, which is what this test
+			// is about; the heap report itself stays asserted, on a page whose
+			// copy lives for the whole draw, by
+			// TestTheOracleReportsAPageDrawnWithNoAccount.
 			if len(s[0]) >= 6 && (s[0][0] == 12 || s[0][0] == 13) && s[0][5]&1 == 0 && s[0][1] >= 0x07 {
-				if !strings.Contains(strings.Join(live, ";"), "the heap reached") {
-					t.Errorf("limit %d: seed %d holds 64 decoded streams, the account silenced, and the oracle did not report the heap: %v", limit, i, live)
+				j := strings.Join(live, ";")
+				if !strings.Contains(j, "the heap reached") && !strings.Contains(j, "the account peaked at") && !strings.Contains(j, "bytes allocated for a") {
+					t.Errorf("limit %d: seed %d holds 64 decoded streams, the account silenced, and the oracle reported nothing: %v", limit, i, live)
 				}
 			}
 		}

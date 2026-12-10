@@ -45,6 +45,15 @@ type Options struct {
 	// rasteriser allocate for their own working storage is not in the count: it
 	// is bounded by the size of the input and by the size of the page.
 	//
+	// The live heap is NOT bounded by MaxBytes alone. The page's decoded content
+	// stands up to twice (held once, copied once while parsed), the coverage
+	// grids add sixteen bytes per pixel of the page (fill and stroke) which
+	// MaxPixels bounds and MaxBytes does not count, and the decoders' and
+	// rasteriser's working storage is uncounted. The suite asserts 8*MaxBytes +
+	// 20 MiB on small pages (worst measured 13 times at MaxBytes 4 MiB, on a
+	// seed whose own working storage dominates); a large page adds its own
+	// sixteen bytes per pixel.
+	//
 	// Time is bounded separately, by MaxDuration, and under GOOS=js a caller
 	// cannot rely on abandoning a draw that has gone on too long: there is no
 	// other thread to abandon it to, and a goroutine left running keeps the one
@@ -57,9 +66,11 @@ type Options struct {
 	// drawn by default, because a filled-in form drawn without them is a form
 	// with nothing in it.
 	NoAnnotations bool
-	// MaxDuration is how long the page may be drawn for. Zero means as long as
-	// it takes, which is what this did before there was anywhere to say
-	// otherwise.
+	// MaxDuration is how long the page may be drawn for. Zero means thirty
+	// seconds ([defaultMaxDuration]); a negative value means as long as it
+	// takes, which is what zero meant before round 11 of the security review
+	// found that nothing but the operation count (4 million, each able to fill
+	// the page) then bounded the work of a file somebody else wrote.
 	//
 	// Some pages take a very long time. Of 59 432 corpus pages drawn at half
 	// as much again as their own size, 1 131 were still going after twenty
@@ -225,6 +236,10 @@ func renderPageWith(d *reader.Document, i int, opt Options, mk func(*renderer) d
 		softMasks: map[softMaskKey][]uint8{}, iccSpaces: map[int]*space{}}
 	rr = r
 	r.mem.limit = opt.maxBytes(int64(w) * int64(h))
+	// Every decode the document makes from here to the page's end is charged to
+	// this account, including the ones made inside pdffont, which no call site
+	// here could see. The document's own budget is put back on the way out.
+	defer r.installDecodeBudget()()
 	// The page's own decoded content is ONE copy, bounded above by MaxBytes and
 	// held for the whole page. It is not reserved: the account is the sum of the
 	// pieces that nest (a form inside a form, a tile inside a glyph), and this is
@@ -236,8 +251,15 @@ func renderPageWith(d *reader.Document, i int, opt Options, mk func(*renderer) d
 	if !opt.AllLayers {
 		r.oc = readOptional(d)
 	}
-	if opt.MaxDuration > 0 {
+	// Zero is the default bound, not no bound: with none, only maxOperations
+	// (4 million operations, each of which may fill a whole page) limited the
+	// work, which is hours. A negative duration is the caller's explicit choice
+	// to draw as long as it takes.
+	switch {
+	case opt.MaxDuration > 0:
 		r.deadline = clock().Add(opt.MaxDuration)
+	case opt.MaxDuration == 0 && defaultMaxDuration > 0:
+		r.deadline = clock().Add(defaultMaxDuration)
 	}
 	// The rasteriser polls this once per pixel row, so a single fill the file
 	// made enormous ends mid-way instead of after it. A row costs its width.

@@ -54,6 +54,9 @@ func (o *Outliner) Font(entry reader.Object) (gf *GlyphFont, ok bool) {
 	if ref, isRef := entry.(reader.Ref); isRef {
 		o.r.fonts[ref.Num] = f
 	}
+	if f == nil {
+		return nil, false
+	}
 	return &GlyphFont{f, o.r.doc}, true
 }
 

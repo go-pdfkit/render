@@ -162,7 +162,9 @@ caller drawing an untrusted file needs: one caps what comes out, the other
 caps the work of making it. ⛔ On a timeout the page comes back **as far as it
 got**, with `ErrTimedOut` — deliberately not a blank, because half a page is
 worth more than nothing to somebody scrolling, and the error says plainly that
-it is half.
+it is half. Zero `MaxDuration` is thirty seconds, not no limit (nothing else bounds
+the work of a hostile page: 4 million operations can each fill it); a negative
+value is the explicit choice to draw as long as it takes.
 
 `MaxBytes` is the third bound: the most memory the page may hold at once
 beyond the image itself (clip grids, soft masks, a group's saved paper, decoded
@@ -170,8 +172,10 @@ pictures, the path being built). Every such allocation is reserved before it is
 made and given back when its owner goes; a refused reservation ends the page at
 the next operation with `ErrTooLarge`, the image so far returned with it, as
 for `ErrTimedOut`. Zero means 256 MiB plus 16 bytes a pixel (about 400 MiB for
-A4 at 300 dpi). Decoder and rasteriser working storage is bounded by the input
-and the page, and is not counted. More than 256 `q` open at once are ignored,
+A4 at 300 dpi). Every stream the page decodes, font programs and `/ToUnicode`
+maps included, is bounded in flight by the same limit through the reader's
+decode budget, and a font the page keeps is held on the account until the page
+ends. Rasteriser working storage is bounded by the page, and is not counted. More than 256 `q` open at once are ignored,
 with the `Q` that closes each. A panic anywhere in drawing comes back as
 `ErrInternal` instead of leaving `Page`, `PageSVG` or `Images`; under GOOS=js a
 draw abandoned by `MaxDuration` cannot be stopped from outside, so there

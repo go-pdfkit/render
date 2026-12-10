@@ -78,6 +78,7 @@ func (r *renderer) globalsFrom(parms reader.Object) []byte {
 	// Bounded by what the account has left and held with the picture that names
 	// it, like the stream's own bytes: dropPicture gives it back.
 	dec := r.doc.DecodeStreamRecoveringLimit(st, r.room())
+	r.decodeSpent(len(dec.Data))
 	if dec.Recovered || len(dec.Data) == 0 || !r.hold(int64(len(dec.Data))) {
 		return nil
 	}

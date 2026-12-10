@@ -5,6 +5,7 @@ import (
 	"unsafe"
 
 	"github.com/go-gfx/gfx/vector"
+	"github.com/go-pdfkit/reader"
 )
 
 // ErrTooLarge says the page asked for more memory than [Options.MaxBytes]
@@ -128,6 +129,88 @@ func (r *renderer) room() int64 {
 		return left
 	}
 	return 1
+}
+
+// chargeDecode is the charge hook the page installs on its document (see
+// installDecodeBudget): the reader calls it IN FLIGHT, before each growth of any
+// filter's output, with the bytes about to be made, for EVERY decode the
+// document performs for this page -- the ones this package makes and the ones
+// made inside pdffont (font programs, ToUnicode maps, CIDToGIDMaps), which a
+// call site here cannot see. It refuses a growth that does not fit what the
+// account has left, and any growth once the page has run out of time.
+//
+// It does not reserve: what a decode produces is reserved by whoever keeps it
+// (the decode cache, hold, a font), and a second reservation here would count
+// the same bytes twice. It is a ceiling on one growth, which is the most the
+// hook can say, since it is never told when a decode starts or ends.
+//
+// The real bound, stated so that nobody reads more into it: while a filter runs
+// it holds its input and its output, each at most the account's limit (the
+// reader's ceiling on one filter is that limit), so one decode in flight can
+// stand at about twice the limit ABOVE what the account holds, and the account's
+// own figure (Peak) does not include it. What the account bounds is what the page
+// KEEPS; what the process holds at the worst moment is that plus this transient,
+// plus the surfaces the page is (the coverage grids, which the limit does not
+// govern, see heapSlack in the fuzz oracle). That is why the oracle asserts a
+// stated multiple of the limit on the LIVE heap and not Peak <= limit alone.
+func (r *renderer) chargeDecode(n int64) error {
+	r.decodedBytes += n
+	if r.mem.over {
+		return ErrTooLarge
+	}
+	if r.late() {
+		return ErrTimedOut
+	}
+	if r.mem.limit > 0 && n > r.mem.limit-r.mem.used {
+		r.mem.over = true
+		return ErrTooLarge
+	}
+	return nil
+}
+
+// installDecodeBudget gives the page's document this page's budget: the
+// account's limit as the ceiling of one filter's output, and chargeDecode as the
+// hook. The document's budget is a plain field it reads at every decode, so the
+// returned function puts back what was there; a document is read by one page at
+// a time, which the reader says of SetDecodeBudget too.
+func (r *renderer) installDecodeBudget() (restore func()) {
+	prev := r.doc.DecodeBudget()
+	b := reader.DecodeBudget{Limit: prev.Limit, Charge: r.chargeDecode}
+	if r.mem.limit > 0 {
+		b.Limit = r.mem.limit
+	}
+	r.doc.SetDecodeBudget(b)
+	return func() { r.doc.SetDecodeBudget(prev) }
+}
+
+// decodeBudget is the document's budget for one decode that has no stream to
+// hand the document: the account's room as the ceiling, the page's hook.
+func (r *renderer) decodeBudget() reader.DecodeBudget {
+	b := r.doc.DecodeBudget()
+	if lim := r.room(); lim > 0 && (b.Limit < 1 || lim < b.Limit) {
+		b.Limit = lim
+	}
+	return b
+}
+
+// decodeSpent charges the time a decode took that is not cached: n bytes it
+// produced count as that many pixels of work, and the clock is read NOW, once
+// per decode, whatever the count. An image or a JBIG2 globals stream is decoded
+// at every draw that names it, so a page that names one ten thousand times pays
+// for ten thousand decodes, and counting operations did not see that.
+func (r *renderer) decodeSpent(n int) {
+	r.charge(n)
+	r.late()
+}
+
+// fontHold reserves what a font read for this page keeps, for the page: the
+// font is refused (false, and the page over) when it does not fit.
+func (r *renderer) fontHold(n int64) bool {
+	if !r.reserve(n) {
+		return false
+	}
+	r.fontHeld += n
+	return true
 }
 
 // pageBytes is what an allocation of bytesPerPixel for every pixel of the page

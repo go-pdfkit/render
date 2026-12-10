@@ -177,10 +177,21 @@ func (f *pdfFont) byChar(code int) (opentype.GlyphIndex, bool) {
 
 // loadFont reads a font dictionary into everything needed to draw with it.
 func (r *renderer) loadFont(dict reader.Dict) *pdfFont {
+	r.fontLoads++
+	// Every decode the read makes (ToUnicode, CIDToGIDMap, the program) goes
+	// through the document's budget and so through chargeDecode; what the font
+	// KEEPS is reserved here, for the page, and the page is over when it does
+	// not fit. A page that names a hundred thousand distinct fonts holds them
+	// all until its end, and the account has to say so.
 	f := &pdfFont{Font: pdffont.Read(r.doc, dict)}
+	if !r.fontHold(f.HeldBytes()) {
+		return nil
+	}
 	m := f.FontMatrix()
 	f.fontMatrix = geometry.Matrix{Xx: m[0], Xy: m[1], Yx: m[2], Yy: m[3], X0: m[4], Y0: m[5]}
-	r.attachProgram(f)
+	if !r.attachProgram(f) {
+		return nil
+	}
 	if f.program == nil {
 		r.attachStandIn(f)
 	}
@@ -189,21 +200,30 @@ func (r *renderer) loadFont(dict reader.Dict) *pdfFont {
 
 // attachProgram reads whichever font program the descriptor carries, so that
 // its outlines can be drawn.
-func (r *renderer) attachProgram(f *pdfFont) {
+//
+// It says false when the page cannot hold the program, which it reserves for
+// the page once the program has read: the decode that produced it was bounded
+// in flight, and the bytes are what the parsed font keeps.
+func (r *renderer) attachProgram(f *pdfFont) bool {
 	key, data, ok := f.Program()
 	if !ok {
-		return
+		return true
 	}
+	r.decodeSpent(len(data))
 	program, err := readProgram(key, data)
 	if err != nil {
 		// A program this parser cannot read leaves the font without
 		// outlines; its widths still move the pen, so what follows the
 		// text stays where it belongs.
-		return
+		return true
+	}
+	if !r.fontHold(int64(len(data))) {
+		return false
 	}
 	f.program = program
 	f.perEm = float64(program.UnitsPerEm())
 	f.face = program.NewFace(program.UnitsPerEm())
+	return true
 }
 
 // readProgram decodes an embedded font program. Which of the three keys it
