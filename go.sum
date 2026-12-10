@@ -15,8 +15,8 @@ github.com/go-opentype/opentype v0.22.0 h1:AWxuNf8g6F5lFZ6wrp0Z097yrNANbE0F4b+et
 github.com/go-opentype/opentype v0.22.0/go.mod h1:xzFnB0oUWXuU1AxQl0CgtQpV8iWY7f5/RRGc9diiBZs=
 github.com/go-pdfkit/pdffont v0.4.1-0.20261206084102-841c4ab4d917 h1:ZPHIRHOxpLk7ou0MbeZDyJWHnMyH6XyD2a5XCE76eVo=
 github.com/go-pdfkit/pdffont v0.4.1-0.20261206084102-841c4ab4d917/go.mod h1:FUl1c2S2D3y2LmI8z+peYpcfLB/sUROhyJpy/fVGNlg=
-github.com/go-pdfkit/reader v0.22.1-0.20261206062147-0039b5a04196 h1:TazjovRYkwZ9fiwUPMNZ0dPfJm8sP82EUW/gFDt/23w=
-github.com/go-pdfkit/reader v0.22.1-0.20261206062147-0039b5a04196/go.mod h1:aNiWBqKC1okVwZejagS3vgE18gc3hTw2c5VCi1LN/Sw=
+github.com/go-pdfkit/reader v0.22.1-0.20261206093609-1f1dfc05bea5 h1:vCOVF7yVISi+XrdnxvULqap5KWOnTg65BOGoVQNle2s=
+github.com/go-pdfkit/reader v0.22.1-0.20261206093609-1f1dfc05bea5/go.mod h1:aNiWBqKC1okVwZejagS3vgE18gc3hTw2c5VCi1LN/Sw=
 github.com/go-simd/highway v0.0.14 h1:O3HPG00qgLGlrQyYBlMGyLYsuzZrqHA4+XNptPjV5gs=
 github.com/go-simd/highway v0.0.14/go.mod h1:t5XBPxqa10Lnj0frQS7Ur0JaN+/CckEmm5HXrqBDxXA=
 github.com/google/go-cmp v0.5.5/go.mod h1:v8dTdLbMG2kIc/vJvl+f65V22dbkXbowE6jgT/gNBxE=
