@@ -24,6 +24,14 @@ import (
 // one-bit DeviceGray sample of 0 is black, and an image mask paints where its
 // sample is 0. One inversion here serves both.
 func (r *renderer) decodeJBIG2(dict reader.Dict, data []byte, w, h int) []byte {
+	// The stream names its own page size, and the decoder allocates that page
+	// before anything compares it with the dictionary's (a 71-byte stream
+	// declaring 8000x8000 cost 312 MiB). The size is read from the page-
+	// information segment first, and a page that is not this image's is not
+	// decoded: it would be refused after the work.
+	if pw, ph, ok := jbig2PageSize(data); !ok || int64(pw) != int64(w) || int64(ph) != int64(h) {
+		return nil
+	}
 	img, err := jbig2Decode(data, r.jbig2Globals(dict))
 	if err != nil || img == nil {
 		return nil
@@ -96,3 +104,71 @@ func (r *renderer) globalsFrom(parms reader.Object) []byte {
 // the binary, and it publishes no tagged version. The day it is swapped should
 // be a change in one place.
 var jbig2Decode = codec.DecodeEmbeddedJBIG2
+
+// maxJBIG2SegmentsPeeked bounds the walk over segment headers that looks for the
+// page-information segment, which an embedded stream puts first.
+const maxJBIG2SegmentsPeeked = 64
+
+// jbig2PageSize reads the width and height the stream's page-information
+// segment (type 48) declares, without decoding anything. ok is false when the
+// walk over the first segment headers finds none, or the stream is cut short
+// (ITU-T T.88 7.2: segment header, then its data).
+func jbig2PageSize(data []byte) (w, h uint32, ok bool) {
+	// Offsets are int64: a count or a length read from the stream is added to
+	// them before anything is compared with the stream's size, and on a 32-bit
+	// int that sum wraps. Nothing is indexed until the room for it is checked.
+	size := int64(len(data))
+	var pos int64
+	for range maxJBIG2SegmentsPeeked {
+		if size-pos < 6 {
+			return 0, 0, false
+		}
+		at := int(pos)
+		flags := data[at+4]
+		p := pos + 5
+		// Referred-to segments: a count in the top three bits of one byte, or,
+		// when that reads 7, a four-byte count and a retain bit per segment.
+		refs := int64(data[at+5] >> 5)
+		if refs == 7 {
+			if size-p < 4 {
+				return 0, 0, false
+			}
+			n := int64(uint32(data[p])<<24|uint32(data[p+1])<<16|uint32(data[p+2])<<8|uint32(data[p+3])) & 0x1fffffff
+			refs = n
+			p += 4 + (n+8)/8
+		} else {
+			p++
+		}
+		segnum := uint32(data[at])<<24 | uint32(data[at+1])<<16 | uint32(data[at+2])<<8 | uint32(data[at+3])
+		width := int64(4)
+		switch {
+		case segnum <= 256:
+			width = 1
+		case segnum <= 65536:
+			width = 2
+		}
+		p += refs * width
+		if flags&0x40 != 0 {
+			p += 4
+		} else {
+			p++
+		}
+		if size-p < 4 {
+			return 0, 0, false
+		}
+		length := int64(uint32(data[p])<<24 | uint32(data[p+1])<<16 | uint32(data[p+2])<<8 | uint32(data[p+3]))
+		p += 4
+		if flags&0x3f == 48 {
+			if length < 8 || size-p < 8 {
+				return 0, 0, false
+			}
+			w = uint32(data[p])<<24 | uint32(data[p+1])<<16 | uint32(data[p+2])<<8 | uint32(data[p+3])
+			h = uint32(data[p+4])<<24 | uint32(data[p+5])<<16 | uint32(data[p+6])<<8 | uint32(data[p+7])
+			return w, h, true
+		}
+		// An unknown length (0xffffffff) or a segment that runs past the stream
+		// leaves less than a header after it, which the top of the loop refuses.
+		pos = p + length
+	}
+	return 0, 0, false
+}

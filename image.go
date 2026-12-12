@@ -425,7 +425,7 @@ func (r *renderer) samples(dict reader.Dict, data []byte, w, h int, resources re
 	decode := r.decodeArray(dict, sp, bpc)
 	// In int64: w, n and bpc are the file's, and their product wraps a 32-bit int.
 	rowBits := int64(w) * int64(n) * int64(bpc)
-	if rowBits > 8*maxImageBytes {
+	if rowBits > 8*maxImageBytes || !rowsFit((rowBits+7)/8, h) {
 		return nil
 	}
 	rowBytes := int((rowBits + 7) / 8)
@@ -1168,4 +1168,15 @@ func (r *renderer) cmykPicture(cm *image.CMYK, w, h int) *sampled {
 		}
 	}
 	return out
+}
+
+// maxSampleSpan bounds rowBytes*height, the offset of the last row: the loops
+// that read samples compute y*rowBytes in an int, and that wraps negative on a
+// 32-bit platform for a picture the byte ceilings above let through (many
+// components of sixteen bits, one pixel wide).
+const maxSampleSpan = 1 << 30
+
+// rowsFit reports whether every row's start offset fits an int on any platform.
+func rowsFit(rowBytes int64, h int) bool {
+	return rowBytes*int64(h) <= maxSampleSpan
 }
