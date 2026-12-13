@@ -10,7 +10,7 @@ require (
 	github.com/go-opentype/opentype v0.27.0
 	github.com/go-pdfkit/pdffont v0.4.1-0.20261212223939-329e2ae7b50e
 	github.com/go-pdfkit/reader v0.22.1-0.20261212230217-c6cf4f11b94f
-	github.com/srwiley/oksvg v0.0.0-20261206015105-b66d710fef9d
+	github.com/srwiley/oksvg v0.0.0-20261210181853-9c80e0ef424a
 	github.com/srwiley/rasterx v0.0.0-20261128054241-78f2104be592
 )
 
