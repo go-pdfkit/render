@@ -8,7 +8,9 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -53,6 +55,17 @@ var errflowImporter struct {
 	once sync.Once
 	fset *token.FileSet
 	imp  types.Importer
+}
+
+// needGoTool skips where the source importer cannot run: it asks `go list`
+// for every import, and the BSD lanes run a prebuilt test binary in a VM that
+// has no toolchain at the path it was built against. Every other lane runs
+// the gate.
+func needGoTool(t *testing.T) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(runtime.GOROOT(), "bin", "go")); err != nil {
+		t.Skipf("no go tool at GOROOT (%v): the gate runs on the lanes that have one", err)
+	}
 }
 
 // errflowImp is one source importer for the whole test binary: type-checking
@@ -316,6 +329,7 @@ func packageFiles(t *testing.T, fset *token.FileSet) []*ast.File {
 
 // TestEveryReaderErrorReachesTheRefusalHelper is the gate on this package.
 func TestEveryReaderErrorReachesTheRefusalHelper(t *testing.T) {
+	needGoTool(t)
 	fset, imp := errflowImp()
 	files := packageFiles(t, fset)
 	violations, checked, typeErrs := errflowCheck(fset, imp, files, errflowWatched, errflowSinks)
@@ -348,6 +362,7 @@ func (f *F) latch(err error) bool { f.err = err; return true }
 // TestTheErrorFlowGateRefusesWhatItIsMeantTo runs the checker on fixtures: a
 // control that must pass, and one arm per way of folding a refusal into data.
 func TestTheErrorFlowGateRefusesWhatItIsMeantTo(t *testing.T) {
+	needGoTool(t)
 	fixtures := []struct {
 		name, body string
 		want       int // violations
