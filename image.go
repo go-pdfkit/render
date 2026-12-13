@@ -2,6 +2,7 @@ package render
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -338,6 +339,12 @@ func (r *renderer) decodeBase(dict reader.Dict, raw []byte, resources reader.Dic
 	// Where the chain stopped, for the caller that lists the picture: asking
 	// again would decode the stream a second time.
 	r.lastImageFilter = string(imageFilter)
+	if len(data) == 0 && errors.Is(dec.Cause, reader.ErrOverBudget) && !errors.Is(dec.Cause, ErrTimedOut) {
+		// The ceiling or the account refused the picture: a refusal, not a damaged
+		// file, and it must not read as a picture that draws nothing.
+		r.mem.over = true
+		return nil
+	}
 	if len(data) == 0 {
 		return nil
 	}

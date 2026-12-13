@@ -72,6 +72,41 @@ func TestR19PictureDecodeIsChargedToTheDeliveryCeiling(t *testing.T) {
 	}
 }
 
+// A picture the delivery ceiling refuses is a refusal the caller sees, not a
+// page that draws nothing: with 24 MiB inflated from a few KB, one draw is
+// already past the ceiling, and Page must say ErrTooLarge.
+func TestR20RefusedPictureIsTooLargeNotBlank(t *testing.T) {
+	data := r19Zlib(t, make([]byte, 24<<20))
+	w := reader.NewWriter("1.7")
+	im := w.Add(&reader.Stream{Dict: reader.Dict{
+		"Type": reader.Name("XObject"), "Subtype": reader.Name("Image"),
+		"Width": reader.Integer(64), "Height": reader.Integer(64),
+		"ColorSpace": reader.Name("DeviceGray"), "BitsPerComponent": reader.Integer(8),
+		"Filter": reader.Name("FlateDecode"),
+	}, Raw: data})
+	pagesRef := w.Reserve()
+	page := w.Add(reader.Dict{
+		"Type": reader.Name("Page"), "Parent": pagesRef,
+		"MediaBox":  reader.Array{reader.Integer(0), reader.Integer(0), reader.Integer(20), reader.Integer(20)},
+		"Contents":  w.Add(&reader.Stream{Dict: reader.Dict{}, Raw: []byte("q 10 0 0 10 0 0 cm /Im1 Do Q\n")}),
+		"Resources": reader.Dict{"XObject": reader.Dict{"Im1": im}},
+	})
+	w.Put(pagesRef, reader.Dict{"Type": reader.Name("Pages"),
+		"Kids": reader.Array{page}, "Count": reader.Integer(1)})
+	out, err := w.Finish(reader.Dict{"Root": w.Add(reader.Dict{
+		"Type": reader.Name("Catalog"), "Pages": pagesRef})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := reader.Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Page(d, 1, Options{}); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("a refused picture gave err=%v, want ErrTooLarge", err)
+	}
+}
+
 // No walk of this package decodes or scans through the reader's package-level
 // functions: they are charged to nothing. Every decode goes through a Document
 // method, which is charged to the document's delivery ceiling.
