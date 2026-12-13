@@ -29,10 +29,37 @@ func (r *renderer) decodeJBIG2(dict reader.Dict, data []byte, w, h int) []byte {
 	// declaring 8000x8000 cost 312 MiB). The size is read from the page-
 	// information segment first, and a page that is not this image's is not
 	// decoded: it would be refused after the work.
-	if pw, ph, ok := jbig2PageSize(data); !ok || int64(pw) != int64(w) || int64(ph) != int64(h) {
+	globals := r.jbig2Globals(dict)
+	// EVERY page-information segment and EVERY region, in the stream and in its
+	// globals, is read and priced before the decoder runs: it allocates for the
+	// last page-information segment it meets and for each region's own size, and
+	// the first segment alone says nothing of either.
+	room := r.room()
+	ok, big := jbig2Admits(data, w, h, room, true)
+	if ok && globals != nil {
+		var gbig bool
+		ok, gbig = jbig2Admits(globals, w, h, room, false)
+		big = big || gbig
+	}
+	if !ok {
+		// A stream the account cannot hold is a refusal of the page, as a
+		// picture of any other kind is; one that is merely not this image's is
+		// not drawn.
+		if big {
+			r.mem.over = true
+		}
 		return nil
 	}
-	img, err := jbig2Decode(data, r.jbig2Globals(dict))
+	// The decoder's page is four bytes a pixel for as long as it runs, and is
+	// reserved for that long: the account that says the picture is one byte a
+	// pixel once drawn must still hold what the decoder makes on the way.
+	page := 4 * int64(w) * int64(h)
+	if !r.hold(page) {
+		return nil
+	}
+	img, err := jbig2Decode(data, globals)
+	r.held -= page
+	r.unreserve(page)
 	if err != nil || img == nil {
 		return nil
 	}
@@ -114,14 +141,84 @@ const maxJBIG2SegmentsPeeked = 64
 // walk over the first segment headers finds none, or the stream is cut short
 // (ITU-T T.88 7.2: segment header, then its data).
 func jbig2PageSize(data []byte) (w, h uint32, ok bool) {
+	jbig2Walk(data, maxJBIG2SegmentsPeeked, func(typ int, body []byte) bool {
+		if typ != 48 {
+			return false
+		}
+		if len(body) >= 8 {
+			w, h, ok = be32(body), be32(body[4:]), true
+		}
+		return true
+	})
+	return w, h, ok
+}
+
+func be32(b []byte) uint32 {
+	return uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])
+}
+
+// maxJBIG2Segments bounds the walk that prices a whole stream.
+const maxJBIG2Segments = 4096
+
+// jbig2Admits reports whether a stream (or its globals) may be handed to the
+// decoder for an image of w by h with room bytes left (zero: no limit). The
+// decoder allocates four bytes a pixel for the page of the LAST page-
+// information segment it meets and for each region at the region's own size,
+// so every one is priced here, and the stream is refused when its segments
+// cannot be read to the end. needPage: the stream must carry a page-information
+// segment (the globals need not).
+//
+// big says the refusal was for size: the stream, or one segment of it, wants
+// more than room holds. The globals stream is read as far as its segments go
+// and is not required to end cleanly: the decoder stops where the walk does.
+func jbig2Admits(data []byte, w, h int, room int64, needPage bool) (ok, big bool) {
+	pages := 0
+	fits := func(sw, sh uint32) bool {
+		if room <= 0 || uint64(sw)*uint64(sh) <= uint64(room)/4 {
+			return true
+		}
+		big = true
+		return false
+	}
+	ok = true
+	end := jbig2Walk(data, maxJBIG2Segments, func(typ int, body []byte) bool {
+		switch typ {
+		case 48:
+			pages++
+			ok = len(body) >= 8 && int64(be32(body)) == int64(w) && int64(be32(body[4:])) == int64(h) && fits(be32(body), be32(body[4:]))
+		case 4, 6, 7, 20, 22, 23, 36, 38, 39, 40, 42, 43:
+			ok = len(body) >= 8 && fits(be32(body), be32(body[4:]))
+		}
+		return !ok
+	})
+	if !ok {
+		return false, big
+	}
+	if needPage && (!end || pages == 0) {
+		return false, false
+	}
+	if !fits(uint32(w), uint32(h)) {
+		return false, true
+	}
+	return true, false
+}
+
+// jbig2Walk calls visit with each segment's type and data, in order, until visit
+// returns true or limit segments have gone by. end is true when the stream was
+// read to its end (or to a segment that runs past it, whose data visit saw as far
+// as it goes), and false when a header is cut short or the limit is spent.
+func jbig2Walk(data []byte, limit int, visit func(typ int, body []byte) bool) (end bool) {
 	// Offsets are int64: a count or a length read from the stream is added to
 	// them before anything is compared with the stream's size, and on a 32-bit
 	// int that sum wraps. Nothing is indexed until the room for it is checked.
 	size := int64(len(data))
 	var pos int64
-	for range maxJBIG2SegmentsPeeked {
+	for range limit {
+		if pos >= size {
+			return true
+		}
 		if size-pos < 6 {
-			return 0, 0, false
+			return false
 		}
 		at := int(pos)
 		flags := data[at+4]
@@ -131,7 +228,7 @@ func jbig2PageSize(data []byte) (w, h uint32, ok bool) {
 		refs := int64(data[at+5] >> 5)
 		if refs == 7 {
 			if size-p < 4 {
-				return 0, 0, false
+				return false
 			}
 			n := int64(uint32(data[p])<<24|uint32(data[p+1])<<16|uint32(data[p+2])<<8|uint32(data[p+3])) & 0x1fffffff
 			refs = n
@@ -154,21 +251,17 @@ func jbig2PageSize(data []byte) (w, h uint32, ok bool) {
 			p++
 		}
 		if size-p < 4 {
-			return 0, 0, false
+			return false
 		}
-		length := int64(uint32(data[p])<<24 | uint32(data[p+1])<<16 | uint32(data[p+2])<<8 | uint32(data[p+3]))
+		length := int64(be32(data[p:]))
 		p += 4
-		if flags&0x3f == 48 {
-			if length < 8 || size-p < 8 {
-				return 0, 0, false
-			}
-			w = uint32(data[p])<<24 | uint32(data[p+1])<<16 | uint32(data[p+2])<<8 | uint32(data[p+3])
-			h = uint32(data[p+4])<<24 | uint32(data[p+5])<<16 | uint32(data[p+6])<<8 | uint32(data[p+7])
-			return w, h, true
-		}
 		// An unknown length (0xffffffff) or a segment that runs past the stream
-		// leaves less than a header after it, which the top of the loop refuses.
+		// is seen as far as the stream goes, and is the last.
+		stop := min(p+length, size)
+		if visit(int(flags&0x3f), data[p:stop]) {
+			return true
+		}
 		pos = p + length
 	}
-	return 0, 0, false
+	return false
 }

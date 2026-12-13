@@ -167,7 +167,7 @@ type renderer struct {
 	// dictionary, so a Tf that names it again, or a hundred q-saved states that
 	// do, share one font. fontLoads counts the fonts actually read.
 	fontHeld    int64
-	directFonts map[uintptr]*pdfFont
+	directFonts map[uintptr]directFont
 	fontLoads   int
 	// decodedBytes counts every byte the document's filters were about to
 	// produce for this page, through the charge hook; see chargeDecode.
@@ -733,11 +733,14 @@ func (r *renderer) decodeUncached(stream *reader.Stream) ([]byte, reader.Name, e
 	// while it inflates: what it produces is never more than the account holds.
 	lim := r.room()
 	dec := r.doc.DecodeStreamRecoveringLimit(stream, lim)
-	if lim > 0 && dec.Cause != nil && len(dec.Data) == 0 && errors.Is(dec.Cause, reader.ErrOverBudget) &&
+	if dec.Cause != nil && len(dec.Data) == 0 && errors.Is(dec.Cause, reader.ErrOverBudget) &&
 		!errors.Is(dec.Cause, ErrTimedOut) {
 		// The decode stopped AT the account's limit, or the page's charge hook
-		// refused it: the stream is larger than the page may hold, which is a
-		// refusal, not a damaged file.
+		// refused it, or the document's delivery ceiling did (the page has drawn
+		// more of this file than it may; with no limit set that is the only
+		// refusal there is): the stream is larger than the page may hold, which is
+		// a refusal, not a damaged file, and must not read as a form that draws
+		// nothing.
 		r.mem.over = true
 		return nil, "", ErrTooLarge
 	}

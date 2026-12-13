@@ -311,6 +311,14 @@ func (r *renderer) decodeBase(dict reader.Dict, raw []byte, resources reader.Dic
 	if w <= 0 || h <= 0 || int64(w)*int64(h)*bpp > maxImageBytes {
 		return nil
 	}
+	// And by what the account has left, BEFORE any codec runs: the ceiling
+	// above is the process's, and a 71-byte JBIG2 stream whose dictionary and
+	// page agreed on 8000 by 8000 cost 320 MiB under a 4 MiB MaxBytes because
+	// only the first was asked. room is zero when there is no limit.
+	if room := r.room(); room > 0 && int64(w)*int64(h)*bpp > room {
+		r.mem.over = true
+		return nil
+	}
 	// An image whose filter chain broke part way gives the rows it managed,
 	// which is what a viewer shows for a truncated scan. Bytes no filter
 	// decoded are in a field this cannot reach.

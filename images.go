@@ -119,9 +119,13 @@ func Images(d *reader.Document, i int) (_ []Image, err error) {
 	// budget at four bytes a pixel.
 	r.mem.limit = imagesMaxBytes
 	res, _ := reader.ToDict(resolve(d, page.Get("Resources")))
-	// The error is dropped for the reason [Page] drops it: it says the page
-	// itself could not be read, and the page was read a few lines above.
-	dec, _ := d.PageContentDecodedLimit(i, imagesMaxBytes)
+	// The error is returned, as [Page] returns it: a refused read is no page
+	// without pictures.
+	d.BeginOperation()
+	dec, err := d.PageContentDecodedLimit(i, imagesMaxBytes)
+	if err != nil {
+		return nil, err
+	}
 	// The reader stopped at imagesMaxBytes, and nothing is reserved yet, so the
 	// content always fits: this is the account taking it in, never a refusal.
 	r.reserve(int64(len(dec.Data)))

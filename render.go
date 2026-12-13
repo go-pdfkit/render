@@ -216,17 +216,22 @@ func renderPageWith(d *reader.Document, i int, opt Options, mk func(*renderer) d
 	// cannot reach them. A page whose /Contents is filtered as an image — a
 	// JPEG where operators should be — arrives here with Data empty and a
 	// cause, and is refused rather than run.
-	// The error is dropped: PageContentDecoded returns one only when the page
-	// itself cannot be read, and it was read a few lines above. A /Contents
-	// that points at an object the file does not hold resolves to nothing
-	// rather than to an error, and a page with no content is a blank page —
-	// which is what this drew before and what other readers draw.
+	// The error is returned, never dropped: PageContentDecoded gives one when the
+	// reader REFUSED the content (its delivery ceiling, its budget), and a refusal
+	// that became an empty page would be a white page the caller takes for the
+	// document's own. A /Contents that points at an object the file does not hold
+	// resolves to nothing without an error, and a page with no content is a blank
+	// page — which is what this drew before and what other readers draw.
+	d.BeginOperation() // the ceiling bounds this render, not the life of the document
 	//
 	// The decoded content is bounded by the memory limit, not by the reader's own
 	// cap of 1 GiB: a few hundred bytes of Flate can name gigabytes of operators,
 	// and a page that needs more than the whole account for its text is refused
 	// while it inflates, not after.
-	dec, _ := d.PageContentDecodedLimit(i, opt.maxBytes(int64(w)*int64(h)))
+	dec, err := d.PageContentDecodedLimit(i, opt.maxBytes(int64(w)*int64(h)))
+	if err != nil {
+		return nil, nil, err
+	}
 	if len(dec.Data) == 0 && dec.Cause != nil {
 		return nil, nil, dec.Cause
 	}

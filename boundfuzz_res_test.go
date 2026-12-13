@@ -392,6 +392,19 @@ func boundViolations(d *reader.Document, limit int64) []string {
 	return bad
 }
 
+// refusedByCeiling draws page 1 of d with the account and the document's own
+// decode budget silenced and reports whether the page was refused as too large:
+// the reader's per-operation delivery ceiling is the only bound left then.
+func refusedByCeiling(d *reader.Document, limit int64) bool {
+	defer func(f func(*renderer)) { drawHook = f }(drawHook)
+	drawHook = func(r *renderer) {
+		r.mem.limit = 0
+		r.doc.SetDecodeBudget(reader.DecodeBudget{Limit: 1 << 30})
+	}
+	_, _, err := renderPage(d, 1, Options{Scale: 1, MaxBytes: limit, MaxDuration: time.Second})
+	return errors.Is(err, ErrTooLarge)
+}
+
 // nestedScn selects the patterns /P<n>x0 to /P<n>x<count-1> one inside the
 // next, each under a q, as a page that re-selects its pattern does.
 func nestedScn(n, count int) string {
@@ -565,7 +578,12 @@ func TestTheOracleSeesASilencedAccount(t *testing.T) {
 				// account silenced it is the account's own peak that gives it away,
 				// and not a heap of one copy per level.
 				j := strings.Join(live, ";")
-				if !strings.Contains(j, "the heap reached") && !strings.Contains(j, "the account peaked at") {
+				if !strings.Contains(j, "the heap reached") && !strings.Contains(j, "the account peaked at") && refusedByCeiling(d, limit) {
+					// A THIRD guard now stops it before the account is needed:
+					// the reader's per-operation delivery ceiling refuses the
+					// repeated decodes and the page says so (ErrTooLarge).
+					selfForm++
+				} else if !strings.Contains(j, "the heap reached") && !strings.Contains(j, "the account peaked at") {
 					t.Errorf("limit %d: self-referential form seed %d drawn with no account and the oracle did not report it: %v", limit, i, live)
 				} else {
 					selfForm++

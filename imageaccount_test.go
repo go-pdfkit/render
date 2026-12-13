@@ -116,9 +116,10 @@ func TestAStencilIsChargedAtFourBytesAPixel(t *testing.T) {
 // A JBIG2 stream is held, and so is what it decodes to.
 func TestAJBIG2PictureIsChargedForTheStreamAndWhatItDecodesTo(t *testing.T) {
 	d := jbig2Page(t, jbig2Ink, 16, 8, nil)
-	// The stream, the 16 bytes of a 16 by 8 bitmap, and the pixels at one byte
-	// each.
-	accountedPeak(t, d, int64(len(jbig2Ink))+16+16*8)
+	// The stream and the decoder's page at four bytes a pixel while it runs (R17:
+	// a 71-byte stream cost 320 MiB under a 4 MiB account), which is more than
+	// the 16 bytes of a 16 by 8 bitmap and the pixels at one byte each that follow.
+	accountedPeak(t, d, int64(len(jbig2Ink))+4*16*8)
 	// An account that holds the stream and not the bitmap refuses at the bitmap.
 	_, _, err := renderPage(d, 1, Options{Scale: 1, MaxBytes: int64(len(jbig2Ink)) + 15})
 	if !errors.Is(err, ErrTooLarge) {

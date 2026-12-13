@@ -297,6 +297,13 @@ func (r *renderer) drawType3Glyph(g *gstate, f *pdfFont, code int, resources rea
 	r.tm, r.tlm = tm, tlm
 }
 
+// directFont is a font loaded from a dictionary written in place, with the
+// dictionary that is its key held, so that its address stays its identity.
+type directFont struct {
+	dict reader.Dict
+	font *pdfFont
+}
+
 // font finds and caches the font a name stands for.
 func (r *renderer) font(o reader.Object, resources reader.Dict) *pdfFont {
 	name, ok := reader.ToName(o)
@@ -328,14 +335,19 @@ func (r *renderer) font(o reader.Object, resources reader.Dict) *pdfFont {
 	// direct font read it 4 million times, and each read decodes its streams.
 	// The dictionary is a map the resources hold, so its identity is the key;
 	// every q-saved state that names it shares the one font.
+	//
+	// The entry KEEPS the dictionary it was keyed by. A bare address is only an
+	// identity while its owner is alive: let the dictionary be collected and a
+	// later one can be allocated at the same address and be handed this one's
+	// font. Held, the address cannot be reused while the key exists.
 	key := reflect.ValueOf(dict).Pointer()
-	if f, ok := r.directFonts[key]; ok {
-		return f
+	if e, ok := r.directFonts[key]; ok {
+		return e.font
 	}
 	f := r.loadFont(dict)
 	if r.directFonts == nil {
-		r.directFonts = map[uintptr]*pdfFont{}
+		r.directFonts = map[uintptr]directFont{}
 	}
-	r.directFonts[key] = f
+	r.directFonts[key] = directFont{dict: dict, font: f}
 	return f
 }
