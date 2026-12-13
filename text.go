@@ -154,7 +154,7 @@ func (r *renderer) show(g *gstate, s []byte, resources reader.Dict) {
 		g.text.scale = 1
 	}
 	single := f.Kind() != pdffont.Composite
-	for _, code := range f.Codes(s) {
+	for _, code := range f.Font.Codes(s) {
 		if g.text.mode != modeInvisible && !r.suppressed() {
 			r.drawGlyph(g, f, code, resources)
 		}
@@ -253,11 +253,11 @@ func (r *renderer) paintGlyph(g *gstate, path *userPath, m geometry.Matrix, reso
 
 // drawType3Glyph runs the little content stream that is a Type 3 glyph.
 func (r *renderer) drawType3Glyph(g *gstate, f *pdfFont, code int, resources reader.Dict) {
-	name, ok := f.GlyphName(code)
-	if !ok || f.CharProcs() == nil || r.depth >= maxFormDepth {
+	name, ok := f.Font.GlyphName(code)
+	if !ok || f.Font.CharProcs() == nil || r.depth >= maxFormDepth {
 		return
 	}
-	entry := f.CharProcs().Get(reader.Name(name))
+	entry := f.Font.CharProcs().Get(reader.Name(name))
 	stream, ok := reader.ToStream(r.resolve(entry))
 	if !ok {
 		return
@@ -284,7 +284,7 @@ func (r *renderer) drawType3Glyph(g *gstate, f *pdfFont, code int, resources rea
 	defer held()
 	inner := g.clone()
 	inner.ctm = r.glyphMatrix(g).Mul(f.fontMatrix)
-	res := f.Type3Resources()
+	res := f.Font.Type3Resources()
 	if res == nil {
 		res = resources
 	}

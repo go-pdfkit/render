@@ -111,7 +111,7 @@ func (g *GlyphFont) Vertical() bool {
 	if g.f.Kind() != pdffont.Composite {
 		return false
 	}
-	switch enc := g.r.resolve(g.f.Dict().Get("Encoding")).(type) {
+	switch enc := g.r.resolve(g.f.Font.Dict().Get("Encoding")).(type) {
 	case reader.Name:
 		return strings.HasSuffix(string(enc), "-V")
 	case *reader.Stream:
@@ -122,7 +122,7 @@ func (g *GlyphFont) Vertical() bool {
 }
 
 // Codes splits a string shown with the font into its character codes.
-func (g *GlyphFont) Codes(s []byte) []int { return g.f.Codes(s) }
+func (g *GlyphFont) Codes(s []byte) []int { return g.f.Font.Codes(s) }
 
 // Advance is how far the pen moves for a code, in text space: a fraction of
 // the font size, before the character and word spacing are added.
@@ -190,12 +190,12 @@ func (g *GlyphFont) Outline(code int) (out []GlyphSeg, found bool) {
 func (g *GlyphFont) Type3Proc(code int) (*reader.Stream, bool) {
 	// Only a Type 3 font has /CharProcs, and a code with no name finds nothing
 	// in them: both read as no procedure.
-	name, _ := g.f.GlyphName(code)
-	return reader.ToStream(g.r.resolve(g.f.CharProcs().Get(reader.Name(name))))
+	name, _ := g.f.Font.GlyphName(code)
+	return reader.ToStream(g.r.resolve(g.f.Font.CharProcs().Get(reader.Name(name))))
 }
 
 // FontMatrix is a Type 3 font's glyph space to text space.
-func (g *GlyphFont) FontMatrix() [6]float64 { return g.f.FontMatrix() }
+func (g *GlyphFont) FontMatrix() [6]float64 { return g.f.Font.FontMatrix() }
 
 // Resources is the /Resources of a Type 3 font, nil when it has none.
-func (g *GlyphFont) Resources() reader.Dict { return g.f.Type3Resources() }
+func (g *GlyphFont) Resources() reader.Dict { return g.f.Font.Type3Resources() }
