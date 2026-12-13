@@ -437,6 +437,11 @@ func TestAMembershipDictionaryCombinesItsGroups(t *testing.T) {
 	if o.hidden(d, reader.Dict{"Type": reader.Name("OCG")}) {
 		t.Error("a group written in place was hidden")
 	}
+	// Only a membership dictionary reads /OCGs: a group that carries one is
+	// still a group, and a group written in place is shown.
+	if o.hidden(d, reader.Dict{"Type": reader.Name("OCG"), "OCGs": off}) {
+		t.Error("a group written in place was read as a membership dictionary")
+	}
 	// An /OCGs that is neither a reference nor an array names no group.
 	if o.hidden(d, reader.Dict{"Type": reader.Name("OCMD"), "OCGs": reader.Integer(1)}) {
 		t.Error("a malformed /OCGs hid its content")

@@ -29,10 +29,9 @@ func (r *renderer) decodeJBIG2(dict reader.Dict, data []byte, w, h int) []byte {
 	// declaring 8000x8000 cost 312 MiB). The size is read from the page-
 	// information segment first, and a page that is not this image's is not
 	// decoded: it would be refused after the work.
+	// A page the globals have already refused answers nothing below: reserve
+	// refuses every request once the account is over.
 	globals := r.jbig2Globals(dict)
-	if r.mem.over {
-		return nil
-	}
 	// EVERY page-information segment and EVERY region, in the stream and in its
 	// globals, is read and priced before the decoder runs: it allocates for the
 	// last page-information segment it meets and for each region's own size, and

@@ -38,9 +38,7 @@ type softMaskKey struct {
 // and for anything it cannot read — in which case nothing is masked, which is
 // what this package did before it could read them at all.
 func (r *renderer) readSoftMask(entry reader.Object, g *gstate, resources reader.Dict) []uint8 {
-	if name, ok := reader.ToName(r.resolve(entry)); ok && name == "None" {
-		return nil
-	}
+	// /None is a name, not a dictionary, and so is refused here with the rest.
 	dict, ok := reader.ToDict(r.resolve(entry))
 	if !ok || r.depth >= maxFormDepth {
 		return nil

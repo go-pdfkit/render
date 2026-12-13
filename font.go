@@ -187,10 +187,9 @@ func (r *renderer) loadFont(dict reader.Dict) *pdfFont {
 	// A font whose decode the reader refused is a refusal, not a font that has no
 	// program: the budget hook latches the ones it sees, and the reader's own
 	// ceiling (which an Outliner runs under) is only visible here.
+	// fontHold refuses once the account is over, so a latched refusal ends
+	// the load there.
 	r.latch(f.Err())
-	if r.mem.over {
-		return nil
-	}
 	if !r.fontHold(f.HeldBytes()) {
 		return nil
 	}
