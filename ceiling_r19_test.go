@@ -4,13 +4,12 @@ import (
 	"bytes"
 	"compress/zlib"
 	"errors"
-	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/go-pdfkit/reader"
+	"github.com/go-pdfkit/reader/budgetcheck"
 )
 
 func r19Zlib(t *testing.T, raw []byte) []byte {
@@ -65,8 +64,8 @@ func TestR19PictureDecodeIsChargedToTheDeliveryCeiling(t *testing.T) {
 	_, perr := Page(d, 1, Options{})
 	runtime.ReadMemStats(&m1)
 	spent := m1.TotalAlloc - m0.TotalAlloc
-	if perr == nil && spent > 256<<20 {
-		t.Errorf("%d KB of file decoded %d MiB through the pictures, err=nil", len(out)>>10, spent>>20)
+	if spent > 256<<20 {
+		t.Errorf("%d KB of file decoded %d MiB through the pictures, err=%v", len(out)>>10, spent>>20, perr)
 	}
 	if perr != nil && !errors.Is(perr, ErrTooLarge) && !errors.Is(perr, ErrTooMuchToDecode) {
 		t.Errorf("refused with %v", perr)
@@ -77,30 +76,15 @@ func TestR19PictureDecodeIsChargedToTheDeliveryCeiling(t *testing.T) {
 // functions: they are charged to nothing. Every decode goes through a Document
 // method, which is charged to the document's delivery ceiling.
 func TestNoPackageLevelDecodeIsCalled(t *testing.T) {
-	files, err := filepath.Glob("*.go")
-	if err != nil || len(files) == 0 {
-		t.Fatalf("no sources: %v", err)
+	// Every package of the module, subpackages included, and every identifier
+	// that resolves to one of those functions: a call, a function value, an
+	// aliased or dot import.
+	uses, checked, err := budgetcheck.Check(".")
+	if err != nil {
+		t.Fatal(err)
 	}
-	forbidden := []string{
-		"reader.Decode(", "reader.DecodeRecovering(", "reader.DecodeRecoveringBudget(",
-		"reader.DecodeBudgeted(", "reader.DecodeRecoveringLimit(", "reader.DecodeStream(",
-		"reader.DecodeStreamRecovering(", "reader.OperationsBudget(", "reader.NewContentScanner(",
-	}
-	checked := 0
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
-		}
-		src, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		checked++
-		for _, bad := range forbidden {
-			if bytes.Contains(src, []byte(bad)) {
-				t.Errorf("%s calls %s: use the Document method, charged to the ceiling", f, bad)
-			}
-		}
+	for _, u := range uses {
+		t.Errorf("%s: use the Document method, charged to the ceiling", u)
 	}
 	if checked < 5 {
 		t.Fatalf("only %d sources checked", checked)
