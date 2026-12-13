@@ -36,6 +36,25 @@ func drawBounded(t *testing.T, content string, build func(w *reader.Writer) read
 	return r, err
 }
 
+// drawWarm is drawBounded on a document whose objects were already read by an
+// unlimited draw. The reader charges the bytes it scans to the same hook as a
+// decode (that is its account: scanning is work), so a cold document's own
+// objects reach a MaxBytes of a few bytes as a charge larger than the room, and
+// a test that fixes the reservation to the byte has to take them out of the way.
+func drawWarm(t *testing.T, content string, build func(w *reader.Writer) reader.Dict, opt Options) (*renderer, error) {
+	t.Helper()
+	d := shadedPage(t, content, build)
+	if _, _, err := renderPage(d, 1, Options{Scale: 1}); err != nil {
+		t.Fatalf("warm-up: %v", err)
+	}
+	opt.Scale = 1
+	_, r, err := renderPage(d, 1, opt)
+	if r == nil {
+		t.Fatalf("no renderer: %v", err)
+	}
+	return r, err
+}
+
 // kept is what a finished page still holds on purpose: the buffer the mask
 // multiplies into lives as long as the page does.
 func kept(r *renderer) int64 { return int64(cap(r.masked)) * 8 }
@@ -516,7 +535,7 @@ func TestAPicturesMaskIsReservedToo(t *testing.T) {
 			"SMask": mask,
 		}, Raw: []byte{0x00, 0xff}})}}
 	}
-	r, err := drawBounded(t, "/I Do", build, Options{MaxBytes: 3})
+	r, err := drawWarm(t, "/I Do", build, Options{MaxBytes: 3})
 	if !errors.Is(err, ErrTooLarge) {
 		t.Errorf("err = %v: the picture is 2 bytes and its mask 2 more, which 3 does not hold (peak %d)", err, r.mem.peak)
 	}
@@ -524,10 +543,10 @@ func TestAPicturesMaskIsReservedToo(t *testing.T) {
 	// held four bytes to the pixel (2 of data and 8 of pixels), and the mask,
 	// which has none of its own, one byte to the pixel (2 of data and 2 of
 	// pixels): 14 holds the pair and 13 does not.
-	if _, err = drawBounded(t, "/I Do", build, Options{MaxBytes: 13}); !errors.Is(err, ErrTooLarge) {
+	if _, err = drawWarm(t, "/I Do", build, Options{MaxBytes: 13}); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("err = %v: the picture and its mask are 14 bytes, which 13 does not hold", err)
 	}
-	if r, err = drawBounded(t, "/I Do", build, Options{MaxBytes: 14}); err != nil || r.mem.peak != 14 {
+	if r, err = drawWarm(t, "/I Do", build, Options{MaxBytes: 14}); err != nil || r.mem.peak != 14 {
 		t.Errorf("err = %v, peak %d: 14 holds the picture and its mask", err, r.mem.peak)
 	}
 }

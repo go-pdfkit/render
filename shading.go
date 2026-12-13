@@ -35,7 +35,7 @@ type shading struct {
 // stream, since the mesh kinds are streams — into something that can be asked
 // for a colour at a point.
 func (r *renderer) readShading(o reader.Object, resources reader.Dict) *shading {
-	resolved := resolve(r.doc, o)
+	resolved := r.resolve(o)
 	dict, ok := reader.ToDict(resolved)
 	if s, isStream := reader.ToStream(resolved); isStream {
 		dict, ok = s.Dict, true
@@ -43,7 +43,7 @@ func (r *renderer) readShading(o reader.Object, resources reader.Dict) *shading 
 	if !ok {
 		return nil
 	}
-	kind, ok := reader.ToInt(resolve(r.doc, dict.Get("ShadingType")))
+	kind, ok := reader.ToInt(r.resolve(dict.Get("ShadingType")))
 	if !ok {
 		return nil
 	}
@@ -64,9 +64,9 @@ func (r *renderer) readShading(o reader.Object, resources reader.Dict) *shading 
 	if d := r.floatArray(dict.Get("Domain")); len(d) >= 2 && sh.kind != 1 {
 		sh.t0, sh.t1 = d[0], d[1]
 	}
-	if e, ok := reader.ToArray(resolve(r.doc, dict.Get("Extend"))); ok && len(e) >= 2 {
-		sh.extend[0], _ = reader.ToBool(resolve(r.doc, e[0]))
-		sh.extend[1], _ = reader.ToBool(resolve(r.doc, e[1]))
+	if e, ok := reader.ToArray(r.resolve(dict.Get("Extend"))); ok && len(e) >= 2 {
+		sh.extend[0], _ = reader.ToBool(r.resolve(e[0]))
+		sh.extend[1], _ = reader.ToBool(r.resolve(e[1]))
 	}
 	if bg := r.floatArray(dict.Get("Background")); len(bg) > 0 {
 		c := sh.space.convert(bg)

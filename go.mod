@@ -8,8 +8,8 @@ require (
 	github.com/go-images/jpeg2000 v0.14.0
 	github.com/go-opentype/fonts v0.14.0
 	github.com/go-opentype/opentype v0.27.0
-	github.com/go-pdfkit/pdffont v0.4.0
-	github.com/go-pdfkit/reader v0.22.0
+	github.com/go-pdfkit/pdffont v0.4.1-0.20261213104746-1cb514ad6000
+	github.com/go-pdfkit/reader v0.22.1-0.20261213101744-9ce7d91aee2f
 	github.com/srwiley/oksvg v0.0.0-20261210181853-9c80e0ef424a
 	github.com/srwiley/rasterx v0.0.0-20261128054241-78f2104be592
 )

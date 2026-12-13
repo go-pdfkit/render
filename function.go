@@ -24,7 +24,7 @@ const maxFunctionDepth = 8
 // readFunction reads whatever a function entry holds: one function, or an
 // array of them standing side by side, each giving one output.
 func (r *renderer) readFunction(o reader.Object, depth int) function {
-	resolved := resolve(r.doc, o)
+	resolved := r.resolve(o)
 	if arr, ok := reader.ToArray(resolved); ok {
 		parts := make([]function, 0, len(arr))
 		for _, e := range arr {
@@ -73,7 +73,7 @@ func (r *renderer) readOneFunction(o reader.Object, depth int) function {
 	if depth > maxFunctionDepth {
 		return nil
 	}
-	resolved := resolve(r.doc, o)
+	resolved := r.resolve(o)
 	dict, ok := reader.ToDict(resolved)
 	var stream *reader.Stream
 	if s, isStream := reader.ToStream(resolved); isStream {
@@ -82,7 +82,7 @@ func (r *renderer) readOneFunction(o reader.Object, depth int) function {
 	if !ok {
 		return nil
 	}
-	kind, ok := reader.ToInt(resolve(r.doc, dict.Get("FunctionType")))
+	kind, ok := reader.ToInt(r.resolve(dict.Get("FunctionType")))
 	if !ok {
 		return nil
 	}
@@ -121,13 +121,13 @@ func (r *renderer) readFunctionBase(dict reader.Dict) functionBase {
 
 // floatArray reads an array of numbers, or nothing.
 func (r *renderer) floatArray(o reader.Object) []float64 {
-	arr, ok := reader.ToArray(resolve(r.doc, o))
+	arr, ok := reader.ToArray(r.resolve(o))
 	if !ok {
 		return nil
 	}
 	out := make([]float64, 0, len(arr))
 	for _, e := range arr {
-		v, ok := reader.ToFloat(resolve(r.doc, e))
+		v, ok := reader.ToFloat(r.resolve(e))
 		if !ok {
 			return nil
 		}

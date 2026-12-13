@@ -112,30 +112,30 @@ func (r *renderer) applyExtGState(g *gstate, operands []reader.Object, resources
 	if entry == nil {
 		return
 	}
-	params, ok := reader.ToDict(resolve(r.doc, entry))
+	params, ok := reader.ToDict(r.resolve(entry))
 	if !ok {
 		return
 	}
-	if v, ok := reader.ToFloat(resolve(r.doc, params.Get("ca"))); ok {
+	if v, ok := reader.ToFloat(r.resolve(params.Get("ca"))); ok {
 		g.fillAlpha = clamp01(v)
 	}
-	if v, ok := reader.ToFloat(resolve(r.doc, params.Get("CA"))); ok {
+	if v, ok := reader.ToFloat(r.resolve(params.Get("CA"))); ok {
 		g.strokeAlpha = clamp01(v)
 	}
-	if v, ok := reader.ToFloat(resolve(r.doc, params.Get("LW"))); ok {
+	if v, ok := reader.ToFloat(r.resolve(params.Get("LW"))); ok {
 		g.lineWidth = v
 	}
-	if v, ok := reader.ToFloat(resolve(r.doc, params.Get("LC"))); ok {
+	if v, ok := reader.ToFloat(r.resolve(params.Get("LC"))); ok {
 		g.lineCap = lineCap(v)
 	}
-	if v, ok := reader.ToFloat(resolve(r.doc, params.Get("LJ"))); ok {
+	if v, ok := reader.ToFloat(r.resolve(params.Get("LJ"))); ok {
 		g.lineJoin = lineJoin(v)
 	}
-	if v, ok := reader.ToFloat(resolve(r.doc, params.Get("ML"))); ok {
+	if v, ok := reader.ToFloat(r.resolve(params.Get("ML"))); ok {
 		g.miterLimit = v
 	}
-	if arr, ok := reader.ToArray(resolve(r.doc, params.Get("D"))); ok && len(arr) == 2 {
-		g.dash, g.dashPhase = dashPattern([]reader.Object{resolve(r.doc, arr[0]), resolve(r.doc, arr[1])})
+	if arr, ok := reader.ToArray(r.resolve(params.Get("D"))); ok && len(arr) == 2 {
+		g.dash, g.dashPhase = dashPattern([]reader.Object{r.resolve(arr[0]), r.resolve(arr[1])})
 	}
 	// A graphics state that does not mention a soft mask leaves the one in
 	// force alone, and Get cannot tell an absent entry from a null one.

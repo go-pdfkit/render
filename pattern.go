@@ -37,7 +37,7 @@ func (r *renderer) readPattern(name reader.Name, resources reader.Dict) *pattern
 	if e == nil {
 		return nil
 	}
-	entry := resolve(r.doc, e)
+	entry := r.resolve(e)
 	dict, ok := reader.ToDict(entry)
 	stream, isStream := reader.ToStream(entry)
 	if isStream {
@@ -50,7 +50,7 @@ func (r *renderer) readPattern(name reader.Name, resources reader.Dict) *pattern
 	if m, ok := matrixOf(r.floatArray(dict.Get("Matrix"))); ok {
 		p.matrix = m
 	}
-	kind, _ := reader.ToInt(resolve(r.doc, dict.Get("PatternType")))
+	kind, _ := reader.ToInt(r.resolve(dict.Get("PatternType")))
 	switch kind {
 	case 2:
 		p.shading = r.readShading(dict.Get("Shading"), resources)
@@ -75,15 +75,15 @@ func (r *renderer) readPattern(name reader.Name, resources reader.Dict) *pattern
 		if len(p.bbox) < 4 {
 			return nil
 		}
-		p.xstep, _ = reader.ToFloat(resolve(r.doc, dict.Get("XStep")))
-		p.ystep, _ = reader.ToFloat(resolve(r.doc, dict.Get("YStep")))
+		p.xstep, _ = reader.ToFloat(r.resolve(dict.Get("XStep")))
+		p.ystep, _ = reader.ToFloat(r.resolve(dict.Get("YStep")))
 		if p.xstep == 0 {
 			p.xstep = p.bbox[2] - p.bbox[0]
 		}
 		if p.ystep == 0 {
 			p.ystep = p.bbox[3] - p.bbox[1]
 		}
-		if paint, _ := reader.ToInt(resolve(r.doc, dict.Get("PaintType"))); paint == 2 {
+		if paint, _ := reader.ToInt(r.resolve(dict.Get("PaintType"))); paint == 2 {
 			p.uncoloured = true
 		}
 		return p

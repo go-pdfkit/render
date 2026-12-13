@@ -68,8 +68,8 @@ type pdfFont struct {
 // answer, which is why the stand-ins are the three faces metric-compatible
 // with those.
 func (f *pdfFont) advance(code int) float64 {
-	if f.HasWidth(code) || !f.substituted || f.face == nil {
-		return f.Width(code)
+	if f.Font.HasWidth(code) || !f.substituted || f.face == nil {
+		return f.Font.Width(code)
 	}
 	return float64(f.face.AdvanceIndex(f.glyphIndex(code))) / f.perEm
 }
@@ -125,13 +125,13 @@ func (f *pdfFont) glyphIndex(code int) opentype.GlyphIndex {
 			// glyph to draw and nothing worth guessing from.
 			return 0
 		}
-		gid, _ := f.CIDToGID(code)
+		gid, _ := f.Font.CIDToGID(code)
 		return opentype.GlyphIndex(gid)
 	}
 	// A symbolic font is addressed through its own character map first;
 	// every other kind goes by name, and both fall back on the same last
 	// resorts.
-	if f.Symbolic() {
+	if f.Font.Symbolic() {
 		if gid, ok := f.byChar(code); ok {
 			return gid
 		}
@@ -139,7 +139,7 @@ func (f *pdfFont) glyphIndex(code int) opentype.GlyphIndex {
 	// A program that names its glyphs — a Type 1 or a CFF one — is addressed
 	// by the name the document gives the code, which is the whole point of
 	// the encoding a simple font carries.
-	if name, ok := f.GlyphName(code); ok {
+	if name, ok := f.Font.GlyphName(code); ok {
 		if gid, ok := f.program.GlyphIndexByName(name); ok && gid != 0 {
 			return gid
 		}
@@ -177,10 +177,27 @@ func (f *pdfFont) byChar(code int) (opentype.GlyphIndex, bool) {
 
 // loadFont reads a font dictionary into everything needed to draw with it.
 func (r *renderer) loadFont(dict reader.Dict) *pdfFont {
+	r.fontLoads++
+	// Every decode the read makes (ToUnicode, CIDToGIDMap, the program) goes
+	// through the document's budget and so through chargeDecode; what the font
+	// KEEPS is reserved here, for the page, and the page is over when it does
+	// not fit. A page that names a hundred thousand distinct fonts holds them
+	// all until its end, and the account has to say so.
 	f := &pdfFont{Font: pdffont.Read(r.doc, dict)}
-	m := f.FontMatrix()
+	// A font whose decode the reader refused is a refusal, not a font that has no
+	// program: the budget hook latches the ones it sees, and the reader's own
+	// ceiling (which an Outliner runs under) is only visible here.
+	// fontHold refuses once the account is over, so a latched refusal ends
+	// the load there.
+	r.latch(f.Font.Err())
+	if !r.fontHold(f.Font.HeldBytes()) {
+		return nil
+	}
+	m := f.Font.FontMatrix()
 	f.fontMatrix = geometry.Matrix{Xx: m[0], Xy: m[1], Yx: m[2], Yy: m[3], X0: m[4], Y0: m[5]}
-	r.attachProgram(f)
+	if !r.attachProgram(f) {
+		return nil
+	}
 	if f.program == nil {
 		r.attachStandIn(f)
 	}
@@ -189,21 +206,30 @@ func (r *renderer) loadFont(dict reader.Dict) *pdfFont {
 
 // attachProgram reads whichever font program the descriptor carries, so that
 // its outlines can be drawn.
-func (r *renderer) attachProgram(f *pdfFont) {
-	key, data, ok := f.Program()
+//
+// It says false when the page cannot hold the program, which it reserves for
+// the page once the program has read: the decode that produced it was bounded
+// in flight, and the bytes are what the parsed font keeps.
+func (r *renderer) attachProgram(f *pdfFont) bool {
+	key, data, ok := f.Font.Program()
 	if !ok {
-		return
+		return true
 	}
+	r.decodeSpent(len(data))
 	program, err := readProgram(key, data)
 	if err != nil {
 		// A program this parser cannot read leaves the font without
 		// outlines; its widths still move the pen, so what follows the
 		// text stays where it belongs.
-		return
+		return true
+	}
+	if !r.fontHold(int64(len(data))) {
+		return false
 	}
 	f.program = program
 	f.perEm = float64(program.UnitsPerEm())
 	f.face = program.NewFace(program.UnitsPerEm())
+	return true
 }
 
 // readProgram decodes an embedded font program. Which of the three keys it
