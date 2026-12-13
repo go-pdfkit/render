@@ -172,6 +172,9 @@ type renderer struct {
 	// decodedBytes counts every byte the document's filters were about to
 	// produce for this page, through the charge hook; see chargeDecode.
 	decodedBytes int64
+	// jbig2Spent is the sum of what every JBIG2 decode of this page was priced
+	// at, draw after draw; see decodeJBIG2.
+	jbig2Spent int64
 	// lastImageFilter is where the filter chain of the picture decodeBase read
 	// last stopped; see imageFilterOf.
 	lastImageFilter string

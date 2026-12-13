@@ -105,7 +105,7 @@ func TestR17JBIG2Admits(t *testing.T) {
 		{"big dictionary, no segments", nil, false, 4 << 20, false, 8000, 8000, "the image itself"},
 		{"cut header", append(append([]byte(nil), ok1...), 1, 2, 3), true, 0, false, 1, 1, "trailing junk"},
 		{"cut length", append(append([]byte(nil), ok1...), 0, 0, 0, 9, 38, 0, 1, 0), true, 0, false, 1, 1, ""},
-		{"segment past the end", append(append([]byte(nil), ok1...), 0, 0, 0, 9, 0, 0, 1, 0xff, 0xff, 0xff, 0xff), true, 0, true, 1, 1, "runs to the end"},
+		{"segment past the end", append(append([]byte(nil), ok1...), 0, 0, 0, 9, 0, 0, 1, 0xff, 0xff, 0xff, 0xff), true, 0, false, 1, 1, "unknown length: refused outright (R21)"},
 	}
 	for _, c := range cases {
 		got, big := jbig2Admits(c.data, c.w, c.h, c.room, c.need)

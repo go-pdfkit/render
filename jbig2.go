@@ -6,6 +6,8 @@
 package render
 
 import (
+	"math"
+
 	"github.com/go-gfx/gfx/codec"
 	"github.com/go-pdfkit/reader"
 )
@@ -37,10 +39,10 @@ func (r *renderer) decodeJBIG2(dict reader.Dict, data []byte, w, h int) []byte {
 	// last page-information segment it meets and for each region's own size, and
 	// the first segment alone says nothing of either.
 	room := r.room()
-	ok, big := jbig2Admits(data, w, h, room, true)
+	ok, big, cost := jbig2Priced(data, w, h, room, true, 0)
 	if ok && globals != nil {
 		var gbig bool
-		ok, gbig = jbig2Admits(globals, w, h, room, false)
+		ok, gbig, cost = jbig2Priced(globals, w, h, room, false, cost)
 		big = big || gbig
 	}
 	if !ok {
@@ -57,6 +59,25 @@ func (r *renderer) decodeJBIG2(dict reader.Dict, data []byte, w, h int) []byte {
 	// pixel once drawn must still hold what the decoder makes on the way.
 	page := 4 * int64(w) * int64(h)
 	if !r.hold(page) {
+		return nil
+	}
+	// The globals are decoded again at every draw that names them, and what the
+	// codec makes of them is not what the decoded bytes weigh: every draw pays
+	// the price of the whole decode to the document's ceiling, so a page that
+	// draws one picture a thousand times is refused when the thousand are too
+	// much, as it is for any other image.
+	r.decodeSpent(int(min(cost, math.MaxInt32)))
+	// The codec's garbage is not live memory, but a page that draws the same
+	// picture without end makes it without end: the prices of all the draws are
+	// summed, and the page is refused when the sum passes a few times the
+	// account's limit (jbig2SpendFactor).
+	r.jbig2Spent += cost
+	if r.mem.limit > 0 && r.jbig2Spent > jbig2SpendFactor*r.mem.limit {
+		r.mem.over = true
+	}
+	if r.mem.over {
+		r.held -= page
+		r.unreserve(page)
 		return nil
 	}
 	img, err := jbig2Decode(data, globals)
@@ -146,7 +167,7 @@ const maxJBIG2SegmentsPeeked = 64
 // walk over the first segment headers finds none, or the stream is cut short
 // (ITU-T T.88 7.2: segment header, then its data).
 func jbig2PageSize(data []byte) (w, h uint32, ok bool) {
-	jbig2Walk(data, maxJBIG2SegmentsPeeked, func(typ int, body []byte) bool {
+	_, _ = jbig2Walk(data, maxJBIG2SegmentsPeeked, func(typ int, body []byte) bool {
 		if typ != 48 {
 			return false
 		}
@@ -177,50 +198,102 @@ const maxJBIG2Segments = 4096
 // more than room holds. The globals stream is read as far as its segments go
 // and is not required to end cleanly: the decoder stops where the walk does.
 func jbig2Admits(data []byte, w, h int, room int64, needPage bool) (ok, big bool) {
+	ok, big, _ = jbig2Priced(data, w, h, room, needPage, 0)
+	return ok, big
+}
+
+// jbig2SegmentFloor is what the codec allocates for ONE segment whatever it
+// holds, measured at about 128 KiB for an empty symbol dictionary (a 4000-
+// segment globals stream of zero bytes cost 501 MiB) and rounded up. Every
+// segment is priced at least this; TestTheWalkNeverPricesBelowTheCodec holds the
+// number against the codec for every segment type.
+const jbig2SegmentFloor = 160 << 10
+
+// jbig2MaxCost is the saturation point of a price, far above any account.
+const jbig2MaxCost = int64(1) << 62
+
+// jbig2SpendFactor is how many times the account's limit the prices of all the
+// JBIG2 decodes of one page may add up to.
+const jbig2SpendFactor = 4
+
+// jbig2Priced is jbig2Admits that also says what the decode is priced at: the
+// floor of every segment, plus four bytes a pixel for each page-information
+// segment and each region. cost is cumulative from base, so the stream and its
+// globals are one account, and the whole is refused when it passes room. The
+// price is an upper bound on what the codec allocates, not an estimate.
+//
+// A segment whose data length is 0xffffffff is refused outright. T.88 7.2.7
+// allows it only for an immediate generic region of unknown length, but gobig2
+// keeps parsing past such a segment of ANY type, and a walk that stopped there
+// (as an earlier one did) priced less than the codec made: 105 bytes under a
+// 4 MiB limit cost 312.9 MiB. The pricing walk must never be more lenient than
+// the codec, and pricing an unknown length exactly would mean re-implementing
+// the codec's own scan, so none is admitted.
+func jbig2Priced(data []byte, w, h int, room int64, needPage bool, base int64) (ok, big bool, cost int64) {
 	pages := 0
-	fits := func(sw, sh uint32) bool {
-		if room <= 0 || uint64(sw)*uint64(sh) <= uint64(room)/4 {
-			return true
+	cost = base
+	charge := func(c int64) bool {
+		if room > 0 && (c > room || cost > room-c) {
+			big = true
+			return false
 		}
-		big = true
-		return false
+		if cost > jbig2MaxCost-c {
+			cost = jbig2MaxCost
+		} else {
+			cost += c
+		}
+		return true
+	}
+	pixels := func(sw, sh uint32) int64 {
+		p := uint64(sw) * uint64(sh)
+		if p > uint64(jbig2MaxCost)/4 {
+			return jbig2MaxCost
+		}
+		return int64(p) * 4
 	}
 	ok = true
 	seen := 0
-	end := jbig2Walk(data, maxJBIG2Segments, func(typ int, body []byte) bool {
+	end, unbounded := jbig2Walk(data, maxJBIG2Segments, func(typ int, body []byte) bool {
 		seen++
-		switch typ {
-		case 48:
+		ok = charge(jbig2SegmentFloor)
+		switch {
+		case !ok:
+		case typ == 48:
 			pages++
-			ok = len(body) >= 8 && int64(be32(body)) == int64(w) && int64(be32(body[4:])) == int64(h) && fits(be32(body), be32(body[4:]))
-		case 4, 6, 7, 20, 22, 23, 36, 38, 39, 40, 42, 43:
-			ok = len(body) >= 8 && fits(be32(body), be32(body[4:]))
+			ok = len(body) >= 8 && int64(be32(body)) == int64(w) && int64(be32(body[4:])) == int64(h) && charge(pixels(be32(body), be32(body[4:])))
+		case typ == 4, typ == 6, typ == 7, typ == 20, typ == 22, typ == 23, typ == 36, typ == 38, typ == 39, typ == 40, typ == 42, typ == 43:
+			ok = len(body) >= 8 && charge(pixels(be32(body), be32(body[4:])))
 		}
 		return !ok
 	})
 	if !ok {
-		return false, big
+		return false, big, cost
+	}
+	if unbounded {
+		return false, false, cost
 	}
 	// The codec reads every segment the stream holds, not the first 4096: a walk
 	// that spent its limit without reaching the end has priced only part of what
 	// the codec will make, so the stream is not handed to it.
 	if !end && seen >= maxJBIG2Segments {
-		return false, false
+		return false, false, cost
 	}
 	if needPage && (!end || pages == 0) {
-		return false, false
+		return false, false, cost
 	}
-	if !fits(uint32(w), uint32(h)) {
-		return false, true
+	if room > 0 && pixels(uint32(w), uint32(h)) > room {
+		return false, true, cost
 	}
-	return true, false
+	return true, false, cost
 }
 
 // jbig2Walk calls visit with each segment's type and data, in order, until visit
 // returns true or limit segments have gone by. end is true when the stream was
 // read to its end (or to a segment that runs past it, whose data visit saw as far
 // as it goes), and false when a header is cut short or the limit is spent.
-func jbig2Walk(data []byte, limit int, visit func(typ int, body []byte) bool) (end bool) {
+// unbounded is true when it met a segment of data length 0xffffffff, which it
+// does not visit: the walk stops there and says so.
+func jbig2Walk(data []byte, limit int, visit func(typ int, body []byte) bool) (end, unbounded bool) {
 	// Offsets are int64: a count or a length read from the stream is added to
 	// them before anything is compared with the stream's size, and on a 32-bit
 	// int that sum wraps. Nothing is indexed until the room for it is checked.
@@ -228,10 +301,10 @@ func jbig2Walk(data []byte, limit int, visit func(typ int, body []byte) bool) (e
 	var pos int64
 	for range limit {
 		if pos >= size {
-			return true
+			return true, false
 		}
 		if size-pos < 6 {
-			return false
+			return false, false
 		}
 		at := int(pos)
 		flags := data[at+4]
@@ -241,7 +314,7 @@ func jbig2Walk(data []byte, limit int, visit func(typ int, body []byte) bool) (e
 		refs := int64(data[at+5] >> 5)
 		if refs == 7 {
 			if size-p < 4 {
-				return false
+				return false, false
 			}
 			n := int64(uint32(data[p])<<24|uint32(data[p+1])<<16|uint32(data[p+2])<<8|uint32(data[p+3])) & 0x1fffffff
 			refs = n
@@ -264,17 +337,21 @@ func jbig2Walk(data []byte, limit int, visit func(typ int, body []byte) bool) (e
 			p++
 		}
 		if size-p < 4 {
-			return false
+			return false, false
 		}
 		length := int64(be32(data[p:]))
 		p += 4
-		// An unknown length (0xffffffff) or a segment that runs past the stream
-		// is seen as far as the stream goes, and is the last.
+		// An unknown length (0xffffffff) is not walked: see jbig2Priced.
+		if length == 0xffffffff {
+			return false, true
+		}
+		// A segment that runs past the stream is seen as far as the stream goes,
+		// and is the last.
 		stop := min(p+length, size)
 		if visit(int(flags&0x3f), data[p:stop]) {
-			return true
+			return true, false
 		}
 		pos = p + length
 	}
-	return false
+	return false, false
 }

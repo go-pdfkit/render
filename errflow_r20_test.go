@@ -19,9 +19,11 @@ import (
 
 // This is the gate on a lesson that came back five times: a refusal of the
 // reader (an over-budget decode, a ceiling) folded into per-item data reads as
-// "there was nothing there", and the verb that read it succeeds. The error of
-// every call into a watched package must reach the package's refusal helper or
-// a return of its function.
+// "there was nothing there", and the verb that read it succeeds. This test is
+// a TRIPWIRE for the shapes below, NOT a proof that no refusal is dropped:
+// reviewers bypassed it with 10 shapes (listed at the end of this comment). It
+// refuses a watched call whose error does not reach the package's refusal
+// helper or a return of its function.
 //
 // It is TYPE-based, not lexical: the callee of every call is resolved with
 // go/types (importing the dependencies from source, so their result types are
@@ -38,9 +40,25 @@ import (
 // A call returning reader.Decoded must mention `.Cause` in its function: that
 // arm is LEXICAL and weaker (it does not follow Cause to a sink).
 //
-// The same checker is copied into pdffont and render (their sinks and watched
-// packages differ); sharing it through reader/budgetcheck is a follow-up that
-// would change reader.
+// Shapes the reviewer confirmed this gate refuses: a bytes.Buffer round-trip of
+// the error, fmt.Sprint(any(err)), a method value, a method expression, and a
+// field store through a local.
+//
+// What it does NOT hold (measured bypasses, none of them refused here):
+//  1. a package helper returns the error and its caller discards it;
+//  2. the error is returned inside a struct whose field is then dropped;
+//  3. `return err == nil`, which folds the error into a bool;
+//  4. a closure's result is dropped;
+//  5. a reader accessor with no error result, which hides the refusal;
+//  6. the call goes through an interface method;
+//  7. the variable holding the error is overwritten before it is checked;
+//  8. a sink is recognised by name only;
+//  9. `.Cause` or an unwrap of an unrelated error satisfies the Decoded arm;
+//  10. pdffont.Read or a scanner whose Err() is never asked.
+//
+// The fleet budgetgate `folded-refusal` rule (interprocedural, fail closed)
+// will replace this test. The same checker is copied into extract and pdffont
+// (their sinks and watched packages differ).
 
 const (
 	errflowReader = "github.com/go-pdfkit/reader"
