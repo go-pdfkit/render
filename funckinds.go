@@ -61,7 +61,7 @@ func (r *renderer) readSampled(base functionBase, dict reader.Dict, stream *read
 			return nil
 		}
 	}
-	bps, ok := reader.ToInt(resolve(r.doc, dict.Get("BitsPerSample")))
+	bps, ok := reader.ToInt(r.resolve(dict.Get("BitsPerSample")))
 	if !ok {
 		return nil
 	}
@@ -195,7 +195,7 @@ func (f *exponential) outputs() int { return len(f.c0) }
 // readExponential reads a function type 2.
 func (r *renderer) readExponential(base functionBase, dict reader.Dict) function {
 	f := &exponential{functionBase: base, n: 1}
-	if v, ok := reader.ToFloat(resolve(r.doc, dict.Get("N"))); ok {
+	if v, ok := reader.ToFloat(r.resolve(dict.Get("N"))); ok {
 		f.n = v
 	}
 	f.c0 = r.floatArray(dict.Get("C0"))
@@ -253,7 +253,7 @@ func (f *stitching) outputs() int {
 
 // readStitching reads a function type 3.
 func (r *renderer) readStitching(base functionBase, dict reader.Dict, depth int) function {
-	arr, ok := reader.ToArray(resolve(r.doc, dict.Get("Functions")))
+	arr, ok := reader.ToArray(r.resolve(dict.Get("Functions")))
 	if !ok || len(arr) == 0 || len(base.domain) < 2 {
 		return nil
 	}

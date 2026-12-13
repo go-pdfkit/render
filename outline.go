@@ -43,10 +43,10 @@ func (o *Outliner) Font(entry reader.Object) (gf *GlyphFont, ok bool) {
 	}()
 	if ref, isRef := entry.(reader.Ref); isRef {
 		if f, hit := o.r.fonts[ref.Num]; hit {
-			return &GlyphFont{f, o.r.doc}, true
+			return &GlyphFont{f, o.r}, true
 		}
 	}
-	dict, ok := reader.ToDict(resolve(o.r.doc, entry))
+	dict, ok := reader.ToDict(o.r.resolve(entry))
 	if !ok {
 		return nil, false
 	}
@@ -57,13 +57,24 @@ func (o *Outliner) Font(entry reader.Object) (gf *GlyphFont, ok bool) {
 	if f == nil {
 		return nil, false
 	}
-	return &GlyphFont{f, o.r.doc}, true
+	return &GlyphFont{f, o.r}, true
+}
+
+// Err says why a font could not be read when the cause was a refusal and not a
+// document that is damaged: [ErrTooLarge] when a font's decode went past what
+// the reader allows. [Outliner.Font] answers "not a font" for it too, and this
+// is what tells the two apart. It is nil otherwise.
+func (o *Outliner) Err() error {
+	if o.r.mem.over {
+		return ErrTooLarge
+	}
+	return nil
 }
 
 // A GlyphFont is one font of a document, ready to be asked for glyphs.
 type GlyphFont struct {
 	f *pdfFont
-	d *reader.Document
+	r *renderer
 }
 
 // GlyphOp is one command of a glyph's outline.
@@ -100,11 +111,11 @@ func (g *GlyphFont) Vertical() bool {
 	if g.f.Kind() != pdffont.Composite {
 		return false
 	}
-	switch enc := resolve(g.d, g.f.Dict().Get("Encoding")).(type) {
+	switch enc := g.r.resolve(g.f.Dict().Get("Encoding")).(type) {
 	case reader.Name:
 		return strings.HasSuffix(string(enc), "-V")
 	case *reader.Stream:
-		w, _ := reader.ToInt(resolve(g.d, enc.Dict.Get("WMode")))
+		w, _ := reader.ToInt(g.r.resolve(enc.Dict.Get("WMode")))
 		return w == 1
 	}
 	return false
@@ -180,7 +191,7 @@ func (g *GlyphFont) Type3Proc(code int) (*reader.Stream, bool) {
 	// Only a Type 3 font has /CharProcs, and a code with no name finds nothing
 	// in them: both read as no procedure.
 	name, _ := g.f.GlyphName(code)
-	return reader.ToStream(resolve(g.d, g.f.CharProcs().Get(reader.Name(name))))
+	return reader.ToStream(g.r.resolve(g.f.CharProcs().Get(reader.Name(name))))
 }
 
 // FontMatrix is a Type 3 font's glyph space to text space.

@@ -184,6 +184,13 @@ func (r *renderer) loadFont(dict reader.Dict) *pdfFont {
 	// not fit. A page that names a hundred thousand distinct fonts holds them
 	// all until its end, and the account has to say so.
 	f := &pdfFont{Font: pdffont.Read(r.doc, dict)}
+	// A font whose decode the reader refused is a refusal, not a font that has no
+	// program: the budget hook latches the ones it sees, and the reader's own
+	// ceiling (which an Outliner runs under) is only visible here.
+	r.latch(f.Err())
+	if r.mem.over {
+		return nil
+	}
 	if !r.fontHold(f.HeldBytes()) {
 		return nil
 	}

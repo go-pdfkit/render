@@ -116,7 +116,7 @@ const (
 
 // standIn picks the family to draw a font that carries no program of its own.
 func (r *renderer) standIn(f *pdffont.Font) *family {
-	name := strings.ToLower(baseFontName(r.doc, f))
+	name := strings.ToLower(r.baseFontName(f))
 	switch {
 	case strings.Contains(name, "courier") || strings.Contains(name, "mono"):
 		return monoStandIn
@@ -132,7 +132,7 @@ func (r *renderer) standIn(f *pdffont.Font) *family {
 		return sansStandIn
 	}
 	// Nothing in the name said: the descriptor's flags are what is left.
-	flags, _ := reader.ToInt(resolve(r.doc, f.Descriptor().Get("Flags")))
+	flags, _ := reader.ToInt(r.resolve(f.Descriptor().Get("Flags")))
 	switch {
 	case flags&flagFixedPitch != 0:
 		return monoStandIn
@@ -144,8 +144,8 @@ func (r *renderer) standIn(f *pdffont.Font) *family {
 
 // baseFontName is what the document calls the font, without the six-letter tag
 // a subsetted one carries in front of it.
-func baseFontName(d *reader.Document, f *pdffont.Font) string {
-	name, _ := reader.ToName(resolve(d, f.Dict().Get("BaseFont")))
+func (r *renderer) baseFontName(f *pdffont.Font) string {
+	name, _ := reader.ToName(r.resolve(f.Dict().Get("BaseFont")))
 	s := string(name)
 	if len(s) > 7 && s[6] == '+' {
 		return s[7:]
@@ -165,7 +165,7 @@ func (r *renderer) attachStandIn(f *pdfFont) {
 	if f.Kind() == pdffont.Composite || f.Kind() == pdffont.Type3 {
 		return
 	}
-	switch strings.ToLower(baseFontName(r.doc, f.Font)) {
+	switch strings.ToLower(r.baseFontName(f.Font)) {
 	case "symbol", "zapfdingbats", "dingbats":
 		return
 	}
@@ -199,19 +199,19 @@ func (r *renderer) attachStandIn(f *pdfFont) {
 // The other half is the INK, and it is the one the corpora exercise: a stroked
 // outline is not the outline of a bold, whoever supplies the widths.
 func (r *renderer) wantsBoldItalic(f *pdffont.Font) (embolden, slant bool) {
-	name := strings.ToLower(baseFontName(r.doc, f))
+	name := strings.ToLower(r.baseFontName(f))
 	embolden = strings.Contains(name, "bold") || strings.Contains(name, "black") ||
 		strings.Contains(name, "heavy") || strings.Contains(name, "semibold")
 	slant = strings.Contains(name, "italic") || strings.Contains(name, "oblique")
 	if !slant {
-		flags, _ := reader.ToInt(resolve(r.doc, f.Descriptor().Get("Flags")))
+		flags, _ := reader.ToInt(r.resolve(f.Descriptor().Get("Flags")))
 		slant = flags&flagItalic != 0
 	}
 	if !embolden {
 		// A stem width past about a hundred and sixty thousandths is a bold
 		// face; the descriptor is the only place a document says so in a
 		// number rather than in a name.
-		if w, ok := reader.ToFloat(resolve(r.doc, f.Descriptor().Get("StemV"))); ok && w >= 120 {
+		if w, ok := reader.ToFloat(r.resolve(f.Descriptor().Get("StemV"))); ok && w >= 120 {
 			embolden = true
 		}
 	}

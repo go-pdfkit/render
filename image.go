@@ -242,20 +242,20 @@ func memoAndPack(n, bpc int, bounded, mayPack bool) (memo, packed bool) {
 // A picture that names a mask or IS one is refused the packed form: applying a
 // mask writes pixels, and a palette is shared between them.
 func (r *renderer) mayPackOneByte(dict reader.Dict) bool {
-	bpc := int(intOr(resolve(r.doc, dict.Get("BitsPerComponent")), 8))
+	bpc := int(intOr(r.resolve(dict.Get("BitsPerComponent")), 8))
 	if bpc > 8 {
 		return false
 	}
-	if b, ok := reader.ToBool(resolve(r.doc, dict.Get("ImageMask"))); ok && b {
+	if b, ok := reader.ToBool(r.resolve(dict.Get("ImageMask"))); ok && b {
 		return false
 	}
 	// Asked the way applyTransparency asks it -- resolve, then try to convert.
 	// Dict.Get returns Null{} for a key that is not there, NEVER nil, so
 	// `dict.Get("SMask") != nil` is true of every dictionary in every file.
-	if _, ok := reader.ToStream(resolve(r.doc, dict.Get("SMask"))); ok {
+	if _, ok := reader.ToStream(r.resolve(dict.Get("SMask"))); ok {
 		return false
 	}
-	if _, ok := reader.ToStream(resolve(r.doc, dict.Get("Mask"))); ok {
+	if _, ok := reader.ToStream(r.resolve(dict.Get("Mask"))); ok {
 		return false
 	}
 	return true
@@ -289,8 +289,8 @@ func (r *renderer) decodeImage(dict reader.Dict, raw []byte, resources reader.Di
 // wrong, and 11 of them differed only by an /SMask that had been applied to
 // one side and not the other.
 func (r *renderer) decodeBase(dict reader.Dict, raw []byte, resources reader.Dict) *sampled {
-	w := int(intOr(resolve(r.doc, dict.Get("Width")), 0))
-	h := int(intOr(resolve(r.doc, dict.Get("Height")), 0))
+	w := int(intOr(r.resolve(dict.Get("Width")), 0))
+	h := int(intOr(r.resolve(dict.Get("Height")), 0))
 	// int64 for the same reason as in affordDecoded: these two numbers come
 	// out of the file, and their product does not fit a 32-bit int.
 	//
@@ -363,7 +363,7 @@ func (r *renderer) decodeBase(dict reader.Dict, raw []byte, resources reader.Dic
 		}
 		imageFilter = ""
 	}
-	if mask, ok := reader.ToBool(resolve(r.doc, dict.Get("ImageMask"))); ok && mask {
+	if mask, ok := reader.ToBool(r.resolve(dict.Get("ImageMask"))); ok && mask {
 		// A stencil is one bit a pixel, so the bytes have to be samples. When
 		// the filter chain stopped at an image format nothing here decodes,
 		// they are not: they are still compressed, and drawing them paints
@@ -403,8 +403,8 @@ func (r *renderer) stencil(dict reader.Dict, data []byte, w, h int) *sampled {
 	// put in the graphics state; the sampled image carries only its shape, and
 	// the colour is filled in by the caller.
 	invert := false
-	if arr, ok := reader.ToArray(resolve(r.doc, dict.Get("Decode"))); ok && len(arr) >= 1 {
-		if v, ok := reader.ToFloat(resolve(r.doc, arr[0])); ok && v == 1 {
+	if arr, ok := reader.ToArray(r.resolve(dict.Get("Decode"))); ok && len(arr) >= 1 {
+		if v, ok := reader.ToFloat(r.resolve(arr[0])); ok && v == 1 {
 			invert = true
 		}
 	}
@@ -434,7 +434,7 @@ func (r *renderer) stencil(dict reader.Dict, data []byte, w, h int) *sampled {
 
 // samples reads an image whose pixels are numbers in a colour space.
 func (r *renderer) samples(dict reader.Dict, data []byte, w, h int, resources reader.Dict) *sampled {
-	bpc := int(intOr(resolve(r.doc, dict.Get("BitsPerComponent")), 8))
+	bpc := int(intOr(r.resolve(dict.Get("BitsPerComponent")), 8))
 	if bpc != 1 && bpc != 2 && bpc != 4 && bpc != 8 && bpc != 16 {
 		return nil
 	}
@@ -526,7 +526,7 @@ func (r *renderer) samples(dict reader.Dict, data []byte, w, h int, resources re
 // colour space wants, honouring a /Decode array when the file has one.
 func (r *renderer) decodeArray(dict reader.Dict, sp *space, bpc int) func(c int, raw uint32, bits int) float64 {
 	maxValue := float64(uint32(1)<<bpc - 1)
-	arr, ok := reader.ToArray(resolve(r.doc, dict.Get("Decode")))
+	arr, ok := reader.ToArray(r.resolve(dict.Get("Decode")))
 	if !ok || len(arr) < 2*sp.components {
 		if sp.name == "Indexed" {
 			// An indexed image's samples are row numbers, not fractions.
@@ -548,7 +548,7 @@ func (r *renderer) decodeArray(dict reader.Dict, sp *space, bpc int) func(c int,
 	}
 	bounds := make([]float64, 2*sp.components)
 	for i := range bounds {
-		v, ok := reader.ToFloat(resolve(r.doc, arr[i]))
+		v, ok := reader.ToFloat(r.resolve(arr[i]))
 		if !ok {
 			return func(_ int, raw uint32, _ int) float64 { return float64(raw) / maxValue }
 		}
@@ -1043,13 +1043,13 @@ func uninvertAdobeCMYK(img image.Image, decodeInverts bool) image.Image {
 // read backwards, which for an image drawn from a JPEG is the only shape of
 // /Decode the corpus contains.
 func (r *renderer) decodeInverts(dict reader.Dict) bool {
-	arr, ok := reader.ToArray(resolve(r.doc, dict.Get("Decode")))
+	arr, ok := reader.ToArray(r.resolve(dict.Get("Decode")))
 	if !ok || len(arr) < 2 || len(arr)%2 != 0 {
 		return false
 	}
 	for i := 0; i+1 < len(arr); i += 2 {
-		lo, ok1 := reader.ToFloat(resolve(r.doc, arr[i]))
-		hi, ok2 := reader.ToFloat(resolve(r.doc, arr[i+1]))
+		lo, ok1 := reader.ToFloat(r.resolve(arr[i]))
+		hi, ok2 := reader.ToFloat(r.resolve(arr[i+1]))
 		if !ok1 || !ok2 || lo != 1 || hi != 0 {
 			return false
 		}
@@ -1068,10 +1068,10 @@ func (r *renderer) decodeInverts(dict reader.Dict) bool {
 // ink layer is a dark rectangle masked by a JBIG2 stencil. Without the stencil
 // it is a dark rectangle over the whole page.
 func (r *renderer) applyTransparency(s *sampled, dict reader.Dict, resources reader.Dict) bool {
-	if stream, ok := reader.ToStream(resolve(r.doc, dict.Get("SMask"))); ok {
+	if stream, ok := reader.ToStream(r.resolve(dict.Get("SMask"))); ok {
 		return r.applySoftMask(s, stream, resources)
 	}
-	maskEntry := resolve(r.doc, dict.Get("Mask"))
+	maskEntry := r.resolve(dict.Get("Mask"))
 	if stream, ok := reader.ToStream(maskEntry); ok {
 		return r.applyStencilMask(s, stream, resources)
 	}

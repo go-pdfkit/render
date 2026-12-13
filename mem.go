@@ -189,9 +189,7 @@ func (r *renderer) installDecodeBudget() (restore func()) {
 // That is the page being over its account, not a page that happened to be
 // short; it is refused the way every other refused reservation is.
 func (r *renderer) scanEnded(s *reader.ContentScanner) {
-	if errors.Is(s.Err(), reader.ErrOverBudget) {
-		r.mem.over = true
-	}
+	r.latch(s.Err())
 }
 
 // decodeSpent charges the time a decode took that is not cached: n bytes it

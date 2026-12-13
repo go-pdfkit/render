@@ -258,7 +258,7 @@ func (r *renderer) drawType3Glyph(g *gstate, f *pdfFont, code int, resources rea
 		return
 	}
 	entry := f.CharProcs().Get(reader.Name(name))
-	stream, ok := reader.ToStream(resolve(r.doc, entry))
+	stream, ok := reader.ToStream(r.resolve(entry))
 	if !ok {
 		return
 	}
@@ -318,7 +318,7 @@ func (r *renderer) font(o reader.Object, resources reader.Dict) *pdfFont {
 		if f, ok := r.fonts[ref.Num]; ok {
 			return f
 		}
-		dict, ok := reader.ToDict(resolve(r.doc, entry))
+		dict, ok := reader.ToDict(r.resolve(entry))
 		if !ok {
 			return nil
 		}
@@ -326,7 +326,7 @@ func (r *renderer) font(o reader.Object, resources reader.Dict) *pdfFont {
 		r.fonts[ref.Num] = f
 		return f
 	}
-	dict, ok := reader.ToDict(resolve(r.doc, entry))
+	dict, ok := reader.ToDict(r.resolve(entry))
 	if !ok {
 		return nil
 	}

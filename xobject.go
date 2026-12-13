@@ -25,16 +25,16 @@ func (r *renderer) drawXObject(g *gstate, operands []reader.Object, resources re
 	if entry == nil {
 		return
 	}
-	stream, ok := reader.ToStream(resolve(r.doc, entry))
+	stream, ok := reader.ToStream(r.resolve(entry))
 	if !ok {
 		return
 	}
 	// A form or an image may be on a layer of its own, named on the stream
 	// rather than by a BDC around the Do.
-	if entry, named := stream.Dict["OC"]; named && r.oc.hidden(r.doc, entry) {
+	if entry, named := stream.Dict["OC"]; named && r.oc.hidden(r, entry) {
 		return
 	}
-	switch sub, _ := reader.ToName(resolve(r.doc, stream.Dict.Get("Subtype"))); sub {
+	switch sub, _ := reader.ToName(r.resolve(stream.Dict.Get("Subtype"))); sub {
 	case "Form":
 		r.drawForm(g, stream, resources)
 	case "Image":
@@ -53,10 +53,10 @@ func (r *renderer) drawForm(g *gstate, stream *reader.Stream, parent reader.Dict
 	defer held()
 	inner := r.frame(g.clone())
 	defer r.release()
-	if arr, ok := reader.ToArray(resolve(r.doc, stream.Dict.Get("Matrix"))); ok && len(arr) == 6 {
+	if arr, ok := reader.ToArray(r.resolve(stream.Dict.Get("Matrix"))); ok && len(arr) == 6 {
 		n := make([]float64, 6)
 		for i := range n {
-			v, ok := reader.ToFloat(resolve(r.doc, arr[i]))
+			v, ok := reader.ToFloat(r.resolve(arr[i]))
 			if !ok {
 				return
 			}
@@ -66,7 +66,7 @@ func (r *renderer) drawForm(g *gstate, stream *reader.Stream, parent reader.Dict
 	}
 	// A form's bounding box clips what it draws, which files rely on, and it
 	// is also as far as the form can reach.
-	box, hasBox := rectangle(r.doc, stream.Dict.Get("BBox"))
+	box, hasBox := r.rectangle(stream.Dict.Get("BBox"))
 	if hasBox {
 		r.clipToBox(inner, box)
 	}
@@ -97,7 +97,7 @@ func (r *renderer) isGroup(stream *reader.Stream) bool {
 	if !ok {
 		return false
 	}
-	kind, _ := reader.ToName(resolve(r.doc, group.Get("S")))
+	kind, _ := reader.ToName(r.resolve(group.Get("S")))
 	return kind == "Transparency"
 }
 
@@ -173,7 +173,7 @@ func (r *renderer) drawImageXObject(g *gstate, stream *reader.Stream, resources 
 	if s == nil {
 		return
 	}
-	if mask, ok := reader.ToBool(resolve(r.doc, stream.Dict.Get("ImageMask"))); ok && mask {
+	if mask, ok := reader.ToBool(r.resolve(stream.Dict.Get("ImageMask"))); ok && mask {
 		paintStencil(s, g.fill)
 	}
 	r.device().image(g, s)
@@ -197,7 +197,7 @@ func (r *renderer) drawInlineImage(g *gstate, im *reader.InlineImage, resources 
 	if s == nil {
 		return
 	}
-	if mask, ok := reader.ToBool(resolve(r.doc, dict.Get("ImageMask"))); ok && mask {
+	if mask, ok := reader.ToBool(r.resolve(dict.Get("ImageMask"))); ok && mask {
 		paintStencil(s, g.fill)
 	}
 	r.device().image(g, s)

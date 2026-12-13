@@ -180,8 +180,12 @@ func renderPageWith(d *reader.Document, i int, opt Options, mk func(*renderer) d
 	if err != nil {
 		return nil, nil, err
 	}
-	box := pageBox(d, page)
-	rotation := pageRotation(d, page)
+	r := &renderer{doc: d, fonts: map[int]*pdfFont{},
+		softMasks: map[softMaskKey][]uint8{}, iccSpaces: map[int]*space{}}
+	box := r.pageBox(page)
+	rotation := r.pageRotation(page)
+	// A box or rotation the reader refused to inflate has latched the account:
+	// the page ends as ErrTooLarge below, as every other refusal does.
 	s := opt.scale()
 	// A box with no extent is not a box, and a scale is never zero, so
 	// rounding up always leaves at least one pixel.
@@ -237,8 +241,7 @@ func renderPageWith(d *reader.Document, i int, opt Options, mk func(*renderer) d
 	}
 	content := dec.Data
 	resources, _ := d.GetDict(page, "Resources")
-	r := &renderer{doc: d, img: img, fonts: map[int]*pdfFont{},
-		softMasks: map[softMaskKey][]uint8{}, iccSpaces: map[int]*space{}}
+	r.img = img
 	rr = r
 	r.mem.limit = opt.maxBytes(int64(w) * int64(h))
 	// Every decode the document makes from here to the page's end is charged to
@@ -254,7 +257,7 @@ func renderPageWith(d *reader.Document, i int, opt Options, mk func(*renderer) d
 		r.dev = mk(r)
 	}
 	if !opt.AllLayers {
-		r.oc = readOptional(d)
+		r.oc = r.readOptional()
 	}
 	// Zero is the default bound, not no bound: with none, only maxOperations
 	// (4 million operations, each of which may fill a whole page) limited the
@@ -335,9 +338,9 @@ func (r *renderer) initialState(box [4]float64, rotation int, s float64) gstate 
 
 // pageBox is the area of the page that gets drawn: what it says should be
 // visible, or the paper it is on.
-func pageBox(d *reader.Document, page reader.Dict) [4]float64 {
+func (r *renderer) pageBox(page reader.Dict) [4]float64 {
 	for _, key := range []reader.Name{"CropBox", "MediaBox"} {
-		if b, ok := rectangle(d, page.Get(key)); ok {
+		if b, ok := r.rectangle(page.Get(key)); ok {
 			return b
 		}
 	}
@@ -345,8 +348,8 @@ func pageBox(d *reader.Document, page reader.Dict) [4]float64 {
 }
 
 // pageRotation reads a page's /Rotate, normalised to a right angle.
-func pageRotation(d *reader.Document, page reader.Dict) int {
-	n, ok := reader.ToInt(resolve(d, page.Get("Rotate")))
+func (r *renderer) pageRotation(page reader.Dict) int {
+	n, ok := reader.ToInt(r.resolve(page.Get("Rotate")))
 	if !ok || n%90 != 0 {
 		return 0
 	}
@@ -359,14 +362,14 @@ func pageRotation(d *reader.Document, page reader.Dict) int {
 
 // rectangle reads a PDF rectangle, normalised so the first corner is the lower
 // left one — files do write them the other way round.
-func rectangle(d *reader.Document, o reader.Object) ([4]float64, bool) {
+func (r *renderer) rectangle(o reader.Object) ([4]float64, bool) {
 	var out [4]float64
-	arr, ok := reader.ToArray(resolve(d, o))
+	arr, ok := reader.ToArray(r.resolve(o))
 	if !ok || len(arr) < 4 {
 		return out, false
 	}
 	for i := 0; i < 4; i++ {
-		v, ok := reader.ToFloat(resolve(d, arr[i]))
+		v, ok := reader.ToFloat(r.resolve(arr[i]))
 		if !ok {
 			return out, false
 		}
@@ -385,8 +388,23 @@ func rectangle(d *reader.Document, o reader.Object) ([4]float64, bool) {
 }
 
 // resolve follows an indirect reference. A document that opened cannot fail to
-// resolve one, so there is nothing to handle at every use.
-func resolve(d *reader.Document, o reader.Object) reader.Object {
-	out, _ := d.Resolve(o)
+// resolve one except by REFUSAL: the object lives in an object stream the
+// reader's budget would not inflate. That is the page being over what it may
+// spend, so it is latched, and the page ends with ErrTooLarge instead of drawing
+// as if the object were not there.
+func (r *renderer) resolve(o reader.Object) reader.Object {
+	out, err := r.doc.Resolve(o)
+	r.latch(err)
 	return out
+}
+
+// latch records a refusal of the reader (an over-budget decode, its delivery
+// ceiling) against the page: the page is over its account, which ends the walk
+// and is returned as [ErrTooLarge]. Every error the reader or pdffont gives
+// must reach it or a return (see TestEveryReaderErrorReachesTheRefusalHelper). A
+// page that ran out of time is not a refusal of size and is left to its clock.
+func (r *renderer) latch(err error) {
+	if errors.Is(err, reader.ErrOverBudget) && !errors.Is(err, ErrTimedOut) {
+		r.mem.over = true
+	}
 }

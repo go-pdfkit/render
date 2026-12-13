@@ -30,6 +30,9 @@ func (r *renderer) decodeJBIG2(dict reader.Dict, data []byte, w, h int) []byte {
 	// information segment first, and a page that is not this image's is not
 	// decoded: it would be refused after the work.
 	globals := r.jbig2Globals(dict)
+	if r.mem.over {
+		return nil
+	}
 	// EVERY page-information segment and EVERY region, in the stream and in its
 	// globals, is read and priced before the decoder runs: it allocates for the
 	// last page-information segment it meets and for each region's own size, and
@@ -88,10 +91,10 @@ func (r *renderer) decodeJBIG2(dict reader.Dict, data []byte, w, h int) []byte {
 // /DecodeParms runs parallel to /Filter, so it may be one dictionary or an
 // array with one entry per filter in the chain.
 func (r *renderer) jbig2Globals(dict reader.Dict) []byte {
-	parms := resolve(r.doc, dict.Get("DecodeParms"))
+	parms := r.resolve(dict.Get("DecodeParms"))
 	if arr, ok := reader.ToArray(parms); ok {
 		for _, v := range arr {
-			if g := r.globalsFrom(resolve(r.doc, v)); g != nil {
+			if g := r.globalsFrom(r.resolve(v)); g != nil {
 				return g
 			}
 		}
@@ -106,7 +109,7 @@ func (r *renderer) globalsFrom(parms reader.Object) []byte {
 	if !ok {
 		return nil
 	}
-	st, ok := reader.ToStream(resolve(r.doc, d.Get("JBIG2Globals")))
+	st, ok := reader.ToStream(r.resolve(d.Get("JBIG2Globals")))
 	if !ok {
 		return nil
 	}
@@ -114,7 +117,10 @@ func (r *renderer) globalsFrom(parms reader.Object) []byte {
 	// it, like the stream's own bytes: dropPicture gives it back.
 	dec := r.doc.DecodeStreamRecoveringLimit(st, r.room())
 	r.decodeSpent(len(dec.Data))
-	if dec.Recovered || len(dec.Data) == 0 || !r.hold(int64(len(dec.Data))) {
+	// The ceiling or the account refusing the globals is a refusal of the page,
+	// not a stream that has none: the latch records it.
+	r.latch(dec.Cause)
+	if r.mem.over || dec.Recovered || len(dec.Data) == 0 || !r.hold(int64(len(dec.Data))) {
 		return nil
 	}
 	return dec.Data
@@ -181,7 +187,9 @@ func jbig2Admits(data []byte, w, h int, room int64, needPage bool) (ok, big bool
 		return false
 	}
 	ok = true
+	seen := 0
 	end := jbig2Walk(data, maxJBIG2Segments, func(typ int, body []byte) bool {
+		seen++
 		switch typ {
 		case 48:
 			pages++
@@ -193,6 +201,12 @@ func jbig2Admits(data []byte, w, h int, room int64, needPage bool) (ok, big bool
 	})
 	if !ok {
 		return false, big
+	}
+	// The codec reads every segment the stream holds, not the first 4096: a walk
+	// that spent its limit without reaching the end has priced only part of what
+	// the codec will make, so the stream is not handed to it.
+	if !end && seen >= maxJBIG2Segments {
+		return false, false
 	}
 	if needPage && (!end || pages == 0) {
 		return false, false

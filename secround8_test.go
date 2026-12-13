@@ -29,7 +29,7 @@ func pageWithProgram(t *testing.T) (*reader.Document, reader.Dict, int) {
 	res, _ := d.GetDict(p, "Resources")
 	fonts, _ := d.GetDict(res, "Font")
 	entry := fonts["F"]
-	dict, ok := reader.ToDict(resolve(d, entry))
+	dict, ok := reader.ToDict((&renderer{doc: d}).resolve(entry))
 	if !ok {
 		t.Fatal("the font is not there")
 	}
@@ -74,9 +74,16 @@ func TestAnOutlinerAnswersNotAFontWhenTheAccountRefusesIt(t *testing.T) {
 	res, _ := d.GetDict(p, "Resources")
 	fonts, _ := d.GetDict(res, "Font")
 	o := NewOutliner(d)
+	if err := o.Err(); err != nil {
+		t.Fatalf("an outliner that has refused nothing says %v", err)
+	}
 	o.r.mem.limit = int64(size) / 2
 	if gf, ok := o.Font(fonts["F"]); ok || gf != nil {
 		t.Fatalf("a refused font was handed out: %v %v", gf, ok)
+	}
+	// "Not a font" is also what a damaged font answers; Err tells them apart.
+	if err := o.Err(); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("the refusal is not told apart from a damaged font: %v", err)
 	}
 }
 
@@ -144,7 +151,7 @@ func pageWithToUnicode(t *testing.T) (*reader.Document, reader.Dict) {
 	}
 	res, _ := d.GetDict(p, "Resources")
 	fonts, _ := d.GetDict(res, "Font")
-	dict, ok := reader.ToDict(resolve(d, fonts["F"]))
+	dict, ok := reader.ToDict((&renderer{doc: d}).resolve(fonts["F"]))
 	if !ok {
 		t.Fatal("the font is not there")
 	}

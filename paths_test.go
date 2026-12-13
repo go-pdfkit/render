@@ -187,7 +187,7 @@ func TestARectangleThatIsNotOne(t *testing.T) {
 		_ = box
 	}
 	// The media box itself being unusable gives letter paper.
-	if _, ok := rectangle(nil, nil); ok {
+	if _, ok := (&renderer{}).rectangle(nil); ok {
 		t.Error("nothing is not a rectangle")
 	}
 }
