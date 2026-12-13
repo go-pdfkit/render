@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/go-gfx/gfx/raster"
 	"github.com/go-pdfkit/reader"
 )
 
@@ -107,6 +108,24 @@ func TestGlobalsOfManySegmentsAreChargedOnEveryDraw(t *testing.T) {
 	if bound := uint64(jbig2SpendFactor*limit + 32<<20); got > bound {
 		t.Errorf("64 draws allocated %d bytes, want at most %d", got, bound)
 	}
+	// Once the page is over its share, the codec is not run again: the decodes
+	// that happen are those the sum of the prices allows, and no more.
+	_, _, own := jbig2Priced(data, 1, 1, 0, true, 0)
+	_, _, cost := jbig2Priced(globals, 1, 1, 0, false, own)
+	calls := 0
+	saved := jbig2Decode
+	jbig2Decode = func(d, g []byte) (*raster.Image, error) {
+		calls++
+		return saved(d, g)
+	}
+	defer func() { jbig2Decode = saved }()
+	if _, err = r21Render(r21Draws(t, data, globals, 64), limit); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("64 counted draws: err = %v", err)
+	}
+	if want := int(jbig2SpendFactor * limit / cost); calls == 0 || calls > want {
+		t.Errorf("the codec ran %d times, want between 1 and %d", calls, want)
+	}
+	jbig2Decode = saved
 	// 4 000 segments in one decode are refused at the first draw.
 	got, err = r21Render(r21Draws(t, data, make([]byte, 4000*11), 64), limit)
 	if !errors.Is(err, ErrTooLarge) {
@@ -114,6 +133,17 @@ func TestGlobalsOfManySegmentsAreChargedOnEveryDraw(t *testing.T) {
 	}
 	if got > 64<<20 {
 		t.Errorf("4000 segments allocated %d bytes under a 32 MiB limit", got)
+	}
+}
+
+// Globals have no page to find, so the walk's only stop is the segment count:
+// 4 097 headers are refused for what they are, not for size.
+func TestGlobalsPastTheSegmentCountAreRefused(t *testing.T) {
+	if ok, big := jbig2Admits(make([]byte, (maxJBIG2Segments-1)*11), 1, 1, 0, false); !ok || big {
+		t.Errorf("%d segments: ok=%v big=%v, want admitted", maxJBIG2Segments-1, ok, big)
+	}
+	if ok, big := jbig2Admits(make([]byte, (maxJBIG2Segments+1)*11), 1, 1, 0, false); ok || big {
+		t.Errorf("%d segments: ok=%v big=%v, want a plain refusal", maxJBIG2Segments+1, ok, big)
 	}
 }
 
