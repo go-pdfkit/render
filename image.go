@@ -328,8 +328,11 @@ func (r *renderer) decodeBase(dict reader.Dict, raw []byte, resources reader.Dic
 	// full.
 	//
 	// Not cached, so it is charged by what it costs: the document's budget (limit
-	// and charge hook) bounds it in flight, and the clock is read after it.
-	dec := reader.DecodeRecoveringBudget(dict, raw, r.doc.Resolver(), r.decodeBudget())
+	// and charge hook) bounds it in flight, the document's delivery ceiling
+	// counts it (the package-level decoder is charged to neither, and a 42 KB
+	// file under a held DropBlank or Deskew allocated 20.76 GB through it), and
+	// the clock is read after it.
+	dec := r.doc.DecodeStreamRecoveringLimit(&reader.Stream{Dict: dict, Raw: raw}, r.room())
 	r.decodeSpent(len(dec.Data))
 	data, imageFilter := dec.Data, dec.Image
 	// Where the chain stopped, for the caller that lists the picture: asking

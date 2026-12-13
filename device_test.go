@@ -126,7 +126,7 @@ func TestAGroupThatReachesNothingRunsNothing(t *testing.T) {
 		{true, 1, 1, 1},
 	} {
 		d := &recorder{open: c.open}
-		r := &renderer{img: raster.New(10, 10), dev: d}
+		r := &renderer{doc: onePage(t, [4]float64{0, 0, 10, 10}, "", nil), img: raster.New(10, 10), dev: d}
 		r.runGroup(&gstate{}, []byte("0 0 5 5 re f"), nil, gstate{}, [4]float64{}, false)
 		if d.began != c.began || d.fill != c.fill || d.ended != c.ending {
 			t.Errorf("open=%v: began %d, filled %d, ended %d; want %d, %d, %d",

@@ -183,14 +183,15 @@ func (r *renderer) installDecodeBudget() (restore func()) {
 	return func() { r.doc.SetDecodeBudget(prev) }
 }
 
-// decodeBudget is the document's budget for one decode that has no stream to
-// hand the document: the account's room as the ceiling, the page's hook.
-func (r *renderer) decodeBudget() reader.DecodeBudget {
-	b := r.doc.DecodeBudget()
-	if lim := r.room(); lim > 0 && (b.Limit < 1 || lim < b.Limit) {
-		b.Limit = lim
+// scanEnded is what a content scan that has run out says: the scanner is the
+// document's, so its trial decodes of the inline images are charged to the
+// page and to the delivery ceiling, and one the ceiling refused ends the scan.
+// That is the page being over its account, not a page that happened to be
+// short; it is refused the way every other refused reservation is.
+func (r *renderer) scanEnded(s *reader.ContentScanner) {
+	if errors.Is(s.Err(), reader.ErrOverBudget) {
+		r.mem.over = true
 	}
-	return b
 }
 
 // decodeSpent charges the time a decode took that is not cached: n bytes it

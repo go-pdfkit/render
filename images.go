@@ -384,11 +384,12 @@ func (r *renderer) imagesDrawn(content []byte, res reader.Dict, depth int) []Ima
 	// is what this package draws; the error says nothing the operators do not.
 	// Scanned one operation at a time, never tokenised into a slice: an
 	// Operation is 64 bytes whatever the two bytes that wrote it.
-	scan := reader.NewContentScanner(content)
+	scan := r.doc.ContentScanner(content)
 	var out []Image
 	for {
 		op, more := scan.Next()
 		if !more {
+			r.scanEnded(scan)
 			break
 		}
 		if op.Operator == "BI" && op.Image != nil {
