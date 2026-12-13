@@ -145,6 +145,25 @@ func TestAJBIG2PageOfAnotherHeightIsNotDecoded(t *testing.T) {
 	}
 }
 
+// A stream whose page information names the dictionary's size, but whose
+// decoder answers with a picture of another size, is not this image either:
+// the sample loop would index the wrong picture.
+func TestAJBIG2DecoderAnswerOfAnotherSizeIsNotDrawn(t *testing.T) {
+	restore := jbig2Decode
+	defer func() { jbig2Decode = restore }()
+	jbig2Decode = func(data, globals []byte) (*raster.Image, error) {
+		return &raster.Image{W: 8, H: 8, Pix: make([]byte, 8*8*4)}, nil
+	}
+	d := jbig2Page(t, jbig2Ink, 16, 8, nil)
+	img, err := Page(d, 1, Options{Scale: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ink := inked(img); ink != 0 {
+		t.Errorf("%d pixels drawn from a picture of the wrong size", ink)
+	}
+}
+
 // rowBytes*height is what the sample loops multiply by y; it must fit an int on
 // a 32-bit platform whatever the dictionary says.
 func TestRowsFitAnInt32(t *testing.T) {
