@@ -145,6 +145,7 @@ func TestSecR4TileIsClippedToItsCell(t *testing.T) {
 // A method that hands a font program to a caller outside Page has no
 // ErrInternal to catch a panic in it.
 func TestSecR4OutlinerRecoversFromAPanic(t *testing.T) {
+	nilFaultsPanic(t)
 	if _, ok := (&Outliner{}).Font(reader.Dict{}); ok {
 		t.Error("Font claims a font from an Outliner that holds nothing")
 	}

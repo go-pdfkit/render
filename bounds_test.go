@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -148,7 +149,19 @@ func TestAPanicInThePageIsAnError(t *testing.T) {
 	}
 }
 
+// nilFaultsPanic makes a nil dereference on this goroutine a panic whatever
+// address the kernel reports for it. The runtime panics only for an address
+// below one page and throws for any other, which no recover catches; under
+// qemu's ppc64le user emulation the address of a nil dereference has come back
+// as 0x5d2d9c402268. Only a test that dereferences nil on purpose needs it.
+func nilFaultsPanic(t *testing.T) {
+	t.Helper()
+	was := debug.SetPanicOnFault(true)
+	t.Cleanup(func() { debug.SetPanicOnFault(was) })
+}
+
 func TestAPanicInImagesIsAnError(t *testing.T) {
+	nilFaultsPanic(t)
 	// A nil document panics inside the reader, which stands for any bug.
 	if _, err := Images(nil, 1); !errors.Is(err, ErrInternal) {
 		t.Errorf("err = %v, want ErrInternal", err)

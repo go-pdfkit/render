@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"errors"
+	"os/exec"
 	"runtime"
 	"strings"
 	"testing"
@@ -110,7 +111,15 @@ func TestR20RefusedPictureIsTooLargeNotBlank(t *testing.T) {
 // No walk of this package decodes or scans through the reader's package-level
 // functions: they are charged to nothing. Every decode goes through a Document
 // method, which is charged to the document's delivery ceiling.
+//
+// The check reads the sources through the go command. `go test` always has one
+// on its PATH; a test binary built elsewhere and carried to a machine without a
+// toolchain (the BSD lanes) does not, and what it would read there is the same
+// source the other lanes have already judged for every platform.
 func TestNoPackageLevelDecodeIsCalled(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skipf("a prebuilt test binary on a machine without Go: %v", err)
+	}
 	// Every package of the module, subpackages included, and every identifier
 	// that resolves to one of those functions: a call, a function value, an
 	// aliased or dot import.
