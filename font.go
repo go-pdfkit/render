@@ -178,8 +178,9 @@ func (f *pdfFont) byChar(code int) (opentype.GlyphIndex, bool) {
 // loadFont reads a font dictionary into everything needed to draw with it.
 func (r *renderer) loadFont(dict reader.Dict) *pdfFont {
 	r.fontLoads++
-	// Every decode the read makes (ToUnicode, CIDToGIDMap, the program) goes
-	// through the document's budget and so through chargeDecode; what the font
+	// Every decode the read makes (ToUnicode, CIDToGIDMap) and the program's,
+	// which attachProgram asks for, goes through the document's budget and so
+	// through chargeDecode; what the font
 	// KEEPS is reserved here, for the page, and the page is over when it does
 	// not fit. A page that names a hundred thousand distinct fonts holds them
 	// all until its end, and the account has to say so.
@@ -207,11 +208,19 @@ func (r *renderer) loadFont(dict reader.Dict) *pdfFont {
 // attachProgram reads whichever font program the descriptor carries, so that
 // its outlines can be drawn.
 //
-// It says false when the page cannot hold the program, which it reserves for
-// the page once the program has read: the decode that produced it was bounded
+// It says false when the reader refused to decode the program, and when the page
+// cannot hold it, which it reserves for the page once the program has read: the decode that produced it was bounded
 // in flight, and the bytes are what the parsed font keeps.
 func (r *renderer) attachProgram(f *pdfFont) bool {
 	key, data, ok := f.Font.Program()
+	// The program is decoded by the call above and not by pdffont.Read, so a
+	// refusal of it shows on the font only now. It is a refusal even when
+	// another program followed the refused one: a stand-in's outlines, or the
+	// second program's, are not what the document asked for.
+	r.latch(f.Font.Err())
+	if r.mem.over {
+		return false
+	}
 	if !ok {
 		return true
 	}

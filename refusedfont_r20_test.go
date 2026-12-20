@@ -40,9 +40,9 @@ func TestAFontMapTheReaderRefusesLatchesThePage(t *testing.T) {
 	// runs under, and what only loadFont can see.
 	d.SetDecodeBudget(reader.DecodeBudget{Limit: 1 << 20})
 	if f := r.loadFont(dict); f != nil {
-		t.Fatal("a font whose program the reader refused was drawn with")
+		t.Fatal("a font whose ToUnicode map the reader refused was drawn with")
 	}
 	if !r.mem.over {
-		t.Fatal("the page is not over after the reader refused a font program")
+		t.Fatal("the page is not over after the reader refused a font's ToUnicode map")
 	}
 }

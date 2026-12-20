@@ -68,7 +68,10 @@ func (o *Outliner) Font(entry reader.Object) (gf *GlyphFont, ok bool) {
 // Err says why a font could not be read when the cause was a refusal and not a
 // document that is damaged: [ErrTooLarge] when a font's decode went past what
 // the reader allows. [Outliner.Font] answers "not a font" for it too, and this
-// is what tells the two apart. It is nil otherwise.
+// is what tells the two apart. It is nil otherwise. A refusal stays: once Err
+// is not nil every font read afterwards is refused (one already read is still
+// handed out), so a caller must look here before it treats a text as having no
+// font.
 func (o *Outliner) Err() error {
 	if o.r.mem.over {
 		return ErrTooLarge
