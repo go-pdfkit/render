@@ -45,35 +45,35 @@ type optional struct {
 // in both /ON and /OFF. /ON is applied first here, so /OFF wins, which is the
 // safer of the two readings — showing content a document tried to hide is the
 // worse mistake.
-func readOptional(d *reader.Document) optional {
+func (r *renderer) readOptional() optional {
 	o := optional{off: map[reader.Ref]bool{}}
-	// The error is dropped deliberately: reader.Open refuses a file whose
-	// trailer does not lead to a catalogue, so every document that exists has
-	// one. A branch that cannot be reached is a branch that cannot be tested,
-	// and an untested branch in the code that decides what a reader is shown
-	// is worse than no branch at all. A nil dictionary answers "no" to the
-	// only question asked of it here.
-	cat, _ := d.Catalog()
-	props, ok := reader.ToDict(resolve(d, cat.Get("OCProperties")))
+	// reader.Open refuses a file whose trailer does not lead to a catalogue, so
+	// the only error left is a refusal: the catalogue's object stream was past
+	// what the reader allows. That is the page being refused, not a document with
+	// no optional content, and it is latched like every other. The nil dictionary
+	// of a refused read answers "no" to the only question asked of it here.
+	cat, err := r.doc.Catalog()
+	r.latch(err)
+	props, ok := reader.ToDict(r.resolve(cat.Get("OCProperties")))
 	if !ok {
 		return o
 	}
-	config, ok := reader.ToDict(resolve(d, props.Get("D")))
+	config, ok := reader.ToDict(r.resolve(props.Get("D")))
 	if !ok {
 		return o
 	}
 	// /BaseState /OFF turns every group the document declares off, and then
 	// /ON names the ones that come back. The default is /ON, which turns
 	// nothing off.
-	if state, _ := reader.ToName(resolve(d, config.Get("BaseState"))); state == "OFF" {
-		for _, g := range refsOf(d, props.Get("OCGs")) {
+	if state, _ := reader.ToName(r.resolve(config.Get("BaseState"))); state == "OFF" {
+		for _, g := range refsOf(r, props.Get("OCGs")) {
 			o.off[g] = true
 		}
 	}
-	for _, g := range refsOf(d, config.Get("ON")) {
+	for _, g := range refsOf(r, config.Get("ON")) {
 		delete(o.off, g)
 	}
-	for _, g := range refsOf(d, config.Get("OFF")) {
+	for _, g := range refsOf(r, config.Get("OFF")) {
 		o.off[g] = true
 	}
 	return o
@@ -82,8 +82,8 @@ func readOptional(d *reader.Document) optional {
 // refsOf reads an array of references, skipping whatever is not one. A group is
 // identified by the object it is, not by its contents: two layers may have the
 // same name and the same everything else.
-func refsOf(d *reader.Document, o reader.Object) []reader.Ref {
-	arr, ok := reader.ToArray(resolve(d, o))
+func refsOf(r *renderer, o reader.Object) []reader.Ref {
+	arr, ok := reader.ToArray(r.resolve(o))
 	if !ok {
 		return nil
 	}
@@ -101,16 +101,16 @@ func refsOf(d *reader.Document, o reader.Object) []reader.Ref {
 //
 // The entry is either a group or a membership dictionary. A membership
 // dictionary names several groups and a policy for combining them.
-func (o optional) hidden(d *reader.Document, entry reader.Object) bool {
+func (o optional) hidden(r *renderer, entry reader.Object) bool {
 	ref, isRef := entry.(reader.Ref)
 	if isRef && o.off[ref] {
 		return true
 	}
-	dict, ok := reader.ToDict(resolve(d, entry))
+	dict, ok := reader.ToDict(r.resolve(entry))
 	if !ok {
 		return false
 	}
-	if kind, _ := reader.ToName(resolve(d, dict.Get("Type"))); kind != "OCMD" {
+	if kind, _ := reader.ToName(r.resolve(dict.Get("Type"))); kind != "OCMD" {
 		// A group. Whether it is off has already been settled above; a group
 		// written directly rather than as a reference cannot be named in /ON
 		// or /OFF, so it is shown.
@@ -121,7 +121,7 @@ func (o optional) hidden(d *reader.Document, entry reader.Object) bool {
 	// real forms carries one, so reading it would be guesswork tested against
 	// nothing; a document that has one is treated as visible, which is what
 	// this did before optional content was read at all.
-	groups := membership(d, dict.Get("OCGs"))
+	groups := membership(r, dict.Get("OCGs"))
 	if len(groups) == 0 {
 		return false
 	}
@@ -135,7 +135,7 @@ func (o optional) hidden(d *reader.Document, entry reader.Object) bool {
 	}
 	// The policy says what makes the content visible; this returns the
 	// opposite. /AnyOn is the default.
-	switch policy, _ := reader.ToName(resolve(d, dict.Get("P"))); policy {
+	switch policy, _ := reader.ToName(r.resolve(dict.Get("P"))); policy {
 	case "AllOn":
 		return offCount > 0
 	case "AnyOff":
@@ -149,13 +149,13 @@ func (o optional) hidden(d *reader.Document, entry reader.Object) bool {
 
 // membership reads an /OCGs entry, which is either one group or an array of
 // them. A single group written without an array is the commoner form.
-func membership(d *reader.Document, o reader.Object) []reader.Ref {
+func membership(r *renderer, o reader.Object) []reader.Ref {
 	if ref, ok := o.(reader.Ref); ok {
-		if _, isArray := reader.ToArray(resolve(d, o)); !isArray {
+		if _, isArray := reader.ToArray(r.resolve(o)); !isArray {
 			return []reader.Ref{ref}
 		}
 	}
-	return refsOf(d, o)
+	return refsOf(r, o)
 }
 
 // hiddenProperty answers a BDC operator: BDC /OC /name puts the marks that
@@ -174,9 +174,9 @@ func (r *renderer) hiddenProperty(operands []reader.Object, resources reader.Dic
 		if entry == nil {
 			return false
 		}
-		return r.oc.hidden(r.doc, entry)
+		return r.oc.hidden(r, entry)
 	}
-	return r.oc.hidden(r.doc, operands[1])
+	return r.oc.hidden(r, operands[1])
 }
 
 // suppressed says whether what is being drawn is inside a layer that is off.

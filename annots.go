@@ -26,12 +26,12 @@ import (
 // drawAnnotations puts a page's annotations on it, after its content, which is
 // the order they go in.
 func (r *renderer) drawAnnotations(page reader.Dict, base gstate) {
-	annots, ok := reader.ToArray(resolve(r.doc, page.Get("Annots")))
+	annots, ok := reader.ToArray(r.resolve(page.Get("Annots")))
 	if !ok {
 		return
 	}
 	for _, entry := range annots {
-		dict, ok := reader.ToDict(resolve(r.doc, entry))
+		dict, ok := reader.ToDict(r.resolve(entry))
 		if !ok {
 			continue
 		}
@@ -42,7 +42,7 @@ func (r *renderer) drawAnnotations(page reader.Dict, base gstate) {
 		if !ok {
 			continue
 		}
-		rect, ok := rectangle(r.doc, dict.Get("Rect"))
+		rect, ok := r.rectangle(dict.Get("Rect"))
 		if !ok {
 			continue
 		}
@@ -60,17 +60,17 @@ const (
 
 // skipAnnotation says whether an annotation is one the page does not show.
 func (r *renderer) skipAnnotation(dict reader.Dict) bool {
-	if sub, _ := reader.ToName(resolve(r.doc, dict.Get("Subtype"))); sub == "Popup" {
+	if sub, _ := reader.ToName(r.resolve(dict.Get("Subtype"))); sub == "Popup" {
 		return true
 	}
 	// An annotation carries its own /OC, which is how a whole block of a
 	// form's fields is put on a layer. 1 373 annotations on the first three
 	// pages of the 1 633 real forms name one — though none of those names a
 	// layer that is off, so nothing in the corpus is hidden by this line.
-	if entry, named := dict["OC"]; named && r.oc.hidden(r.doc, entry) {
+	if entry, named := dict["OC"]; named && r.oc.hidden(r, entry) {
 		return true
 	}
-	flags, _ := reader.ToInt(resolve(r.doc, dict.Get("F")))
+	flags, _ := reader.ToInt(r.resolve(dict.Get("F")))
 	return flags&annotHidden != 0 || flags&annotNoView != 0
 }
 
@@ -83,7 +83,7 @@ func (r *renderer) appearanceOf(dict reader.Dict) (*reader.Stream, bool) {
 	if !ok {
 		return nil, false
 	}
-	normal := resolve(r.doc, ap.Get("N"))
+	normal := r.resolve(ap.Get("N"))
 	if stream, ok := reader.ToStream(normal); ok {
 		return stream, true
 	}
@@ -91,8 +91,8 @@ func (r *renderer) appearanceOf(dict reader.Dict) (*reader.Stream, bool) {
 	if !ok {
 		return nil, false
 	}
-	if name, ok := reader.ToName(resolve(r.doc, dict.Get("AS"))); ok {
-		if stream, ok := reader.ToStream(resolve(r.doc, states.Get(name))); ok {
+	if name, ok := reader.ToName(r.resolve(dict.Get("AS"))); ok {
+		if stream, ok := reader.ToStream(r.resolve(states.Get(name))); ok {
 			return stream, true
 		}
 		// A widget whose state names a picture it has not got shows nothing,
@@ -105,7 +105,7 @@ func (r *renderer) appearanceOf(dict reader.Dict) (*reader.Stream, bool) {
 		return nil, false
 	}
 	only := slices.Collect(maps.Keys(states))[0]
-	stream, ok := reader.ToStream(resolve(r.doc, states.Get(only)))
+	stream, ok := reader.ToStream(r.resolve(states.Get(only)))
 	return stream, ok
 }
 
@@ -125,15 +125,15 @@ func (r *renderer) drawAppearance(base gstate, stream *reader.Stream, rect [4]fl
 		return
 	}
 	defer held()
-	box, ok := rectangle(r.doc, stream.Dict.Get("BBox"))
+	box, ok := r.rectangle(stream.Dict.Get("BBox"))
 	if !ok {
 		return
 	}
 	form := geometry.Identity()
-	if arr, ok := reader.ToArray(resolve(r.doc, stream.Dict.Get("Matrix"))); ok && len(arr) == 6 {
+	if arr, ok := reader.ToArray(r.resolve(stream.Dict.Get("Matrix"))); ok && len(arr) == 6 {
 		n := make([]float64, 6)
 		for i := range n {
-			v, ok := reader.ToFloat(resolve(r.doc, arr[i]))
+			v, ok := reader.ToFloat(r.resolve(arr[i]))
 			if !ok {
 				return
 			}

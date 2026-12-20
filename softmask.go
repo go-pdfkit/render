@@ -38,18 +38,16 @@ type softMaskKey struct {
 // and for anything it cannot read — in which case nothing is masked, which is
 // what this package did before it could read them at all.
 func (r *renderer) readSoftMask(entry reader.Object, g *gstate, resources reader.Dict) []uint8 {
-	if name, ok := reader.ToName(resolve(r.doc, entry)); ok && name == "None" {
-		return nil
-	}
-	dict, ok := reader.ToDict(resolve(r.doc, entry))
+	// /None is a name, not a dictionary, and so is refused here with the rest.
+	dict, ok := reader.ToDict(r.resolve(entry))
 	if !ok || r.depth >= maxFormDepth {
 		return nil
 	}
-	kind, _ := reader.ToName(resolve(r.doc, dict.Get("S")))
+	kind, _ := reader.ToName(r.resolve(dict.Get("S")))
 	if kind != "Luminosity" && kind != "Alpha" {
 		return nil
 	}
-	form, ok := reader.ToStream(resolve(r.doc, dict.Get("G")))
+	form, ok := reader.ToStream(r.resolve(dict.Get("G")))
 	if !ok {
 		return nil
 	}
@@ -136,10 +134,10 @@ func (r *renderer) drawSoftMask(dict reader.Dict, form *reader.Stream, kind read
 		strokeAlpha: 1,
 	})
 	defer r.release()
-	if arr, ok := reader.ToArray(resolve(r.doc, form.Dict.Get("Matrix"))); ok && len(arr) == 6 {
+	if arr, ok := reader.ToArray(r.resolve(form.Dict.Get("Matrix"))); ok && len(arr) == 6 {
 		n := make([]float64, 6)
 		for i := range n {
-			v, ok := reader.ToFloat(resolve(r.doc, arr[i]))
+			v, ok := reader.ToFloat(r.resolve(arr[i]))
 			if !ok {
 				return nil
 			}
@@ -149,7 +147,7 @@ func (r *renderer) drawSoftMask(dict reader.Dict, form *reader.Stream, kind read
 	}
 	// Everything outside the group's box is the backdrop, which the form's
 	// own bounding box is what says.
-	box, hasBox := rectangle(r.doc, form.Dict.Get("BBox"))
+	box, hasBox := r.rectangle(form.Dict.Get("BBox"))
 
 	formResources, ok := r.doc.GetDict(form.Dict, "Resources")
 	if !ok {
@@ -234,7 +232,7 @@ func luminosity(r8, g8, b8 uint8) float64 {
 // applyTransfer runs the mask through the function the file names, which is
 // how a mask is made harder or softer than the drawing it came from.
 func (r *renderer) applyTransfer(mask []uint8, dict reader.Dict) {
-	entry := resolve(r.doc, dict.Get("TR"))
+	entry := r.resolve(dict.Get("TR"))
 	if name, ok := reader.ToName(entry); ok && name == "Identity" {
 		return
 	}

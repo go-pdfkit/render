@@ -43,10 +43,15 @@ func (o *Outliner) Font(entry reader.Object) (gf *GlyphFont, ok bool) {
 	}()
 	if ref, isRef := entry.(reader.Ref); isRef {
 		if f, hit := o.r.fonts[ref.Num]; hit {
-			return &GlyphFont{f, o.r.doc}, true
+			// A refused font is remembered too, so that it is not read again:
+			// it stays "not a font" however often it is asked for.
+			if f == nil {
+				return nil, false
+			}
+			return &GlyphFont{f, o.r}, true
 		}
 	}
-	dict, ok := reader.ToDict(resolve(o.r.doc, entry))
+	dict, ok := reader.ToDict(o.r.resolve(entry))
 	if !ok {
 		return nil, false
 	}
@@ -54,13 +59,35 @@ func (o *Outliner) Font(entry reader.Object) (gf *GlyphFont, ok bool) {
 	if ref, isRef := entry.(reader.Ref); isRef {
 		o.r.fonts[ref.Num] = f
 	}
-	return &GlyphFont{f, o.r.doc}, true
+	if f == nil {
+		return nil, false
+	}
+	return &GlyphFont{f, o.r}, true
+}
+
+// Err says that something a font needed was refused, as opposed to missing or
+// damaged: [ErrTooLarge] when a decode went past what the reader allows. It is
+// nil otherwise.
+//
+// Looking here only when [Outliner.Font] says "not a font" is not enough. A font
+// already handed out reads the document again in [GlyphFont.Vertical] and
+// [GlyphFont.Type3Proc], which answer false when that read is refused, as they
+// do when there is nothing to find. So a caller must look here after it has used
+// a font and before it keeps what it made of the answers.
+//
+// A refusal stays: once Err is not nil every font read afterwards is refused
+// (one already read is still handed out).
+func (o *Outliner) Err() error {
+	if o.r.mem.over {
+		return ErrTooLarge
+	}
+	return nil
 }
 
 // A GlyphFont is one font of a document, ready to be asked for glyphs.
 type GlyphFont struct {
 	f *pdfFont
-	d *reader.Document
+	r *renderer
 }
 
 // GlyphOp is one command of a glyph's outline.
@@ -92,23 +119,24 @@ func (g *GlyphFont) Simple() bool { return g.f.Kind() != pdffont.Composite }
 // Vertical says the font is written top to bottom, which this package does not
 // draw: a composite font with a vertical CMap (Identity-V, a name ending in
 // -V, or a CMap stream with WMode 1). A caller that cannot reproduce what the
-// renderer draws should refuse it.
+// renderer draws should refuse it. It is also false when the reader refused to
+// decode what holds the encoding or its WMode, which [Outliner.Err] tells.
 func (g *GlyphFont) Vertical() bool {
 	if g.f.Kind() != pdffont.Composite {
 		return false
 	}
-	switch enc := resolve(g.d, g.f.Dict().Get("Encoding")).(type) {
+	switch enc := g.r.resolve(g.f.Font.Dict().Get("Encoding")).(type) {
 	case reader.Name:
 		return strings.HasSuffix(string(enc), "-V")
 	case *reader.Stream:
-		w, _ := reader.ToInt(resolve(g.d, enc.Dict.Get("WMode")))
+		w, _ := reader.ToInt(g.r.resolve(enc.Dict.Get("WMode")))
 		return w == 1
 	}
 	return false
 }
 
 // Codes splits a string shown with the font into its character codes.
-func (g *GlyphFont) Codes(s []byte) []int { return g.f.Codes(s) }
+func (g *GlyphFont) Codes(s []byte) []int { return g.f.Font.Codes(s) }
 
 // Advance is how far the pen moves for a code, in text space: a fraction of
 // the font size, before the character and word spacing are added.
@@ -172,16 +200,17 @@ func (g *GlyphFont) Outline(code int) (out []GlyphSeg, found bool) {
 
 // Type3Proc is the glyph procedure of a Type 3 font for a code: a content
 // stream that draws the glyph in glyph space, which [GlyphFont.FontMatrix]
-// maps to text space.
+// maps to text space. It is false when the font has none for the code, and when
+// the reader refused to decode it, which [Outliner.Err] tells.
 func (g *GlyphFont) Type3Proc(code int) (*reader.Stream, bool) {
 	// Only a Type 3 font has /CharProcs, and a code with no name finds nothing
 	// in them: both read as no procedure.
-	name, _ := g.f.GlyphName(code)
-	return reader.ToStream(resolve(g.d, g.f.CharProcs().Get(reader.Name(name))))
+	name, _ := g.f.Font.GlyphName(code)
+	return reader.ToStream(g.r.resolve(g.f.Font.CharProcs().Get(reader.Name(name))))
 }
 
 // FontMatrix is a Type 3 font's glyph space to text space.
-func (g *GlyphFont) FontMatrix() [6]float64 { return g.f.FontMatrix() }
+func (g *GlyphFont) FontMatrix() [6]float64 { return g.f.Font.FontMatrix() }
 
 // Resources is the /Resources of a Type 3 font, nil when it has none.
-func (g *GlyphFont) Resources() reader.Dict { return g.f.Type3Resources() }
+func (g *GlyphFont) Resources() reader.Dict { return g.f.Font.Type3Resources() }

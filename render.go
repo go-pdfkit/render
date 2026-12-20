@@ -45,6 +45,15 @@ type Options struct {
 	// rasteriser allocate for their own working storage is not in the count: it
 	// is bounded by the size of the input and by the size of the page.
 	//
+	// The live heap is NOT bounded by MaxBytes alone. The page's decoded content
+	// stands up to twice (held once, copied once while parsed), the coverage
+	// grids add sixteen bytes per pixel of the page (fill and stroke) which
+	// MaxPixels bounds and MaxBytes does not count, and the decoders' and
+	// rasteriser's working storage is uncounted. The suite asserts 8*MaxBytes +
+	// 20 MiB on small pages (worst measured 13 times at MaxBytes 4 MiB, on a
+	// seed whose own working storage dominates); a large page adds its own
+	// sixteen bytes per pixel.
+	//
 	// Time is bounded separately, by MaxDuration, and under GOOS=js a caller
 	// cannot rely on abandoning a draw that has gone on too long: there is no
 	// other thread to abandon it to, and a goroutine left running keeps the one
@@ -57,9 +66,11 @@ type Options struct {
 	// drawn by default, because a filled-in form drawn without them is a form
 	// with nothing in it.
 	NoAnnotations bool
-	// MaxDuration is how long the page may be drawn for. Zero means as long as
-	// it takes, which is what this did before there was anywhere to say
-	// otherwise.
+	// MaxDuration is how long the page may be drawn for. Zero means thirty
+	// seconds ([defaultMaxDuration]); a negative value means as long as it
+	// takes, which is what zero meant before round 11 of the security review
+	// found that nothing but the operation count (4 million, each able to fill
+	// the page) then bounded the work of a file somebody else wrote.
 	//
 	// Some pages take a very long time. Of 59 432 corpus pages drawn at half
 	// as much again as their own size, 1 131 were still going after twenty
@@ -169,8 +180,12 @@ func renderPageWith(d *reader.Document, i int, opt Options, mk func(*renderer) d
 	if err != nil {
 		return nil, nil, err
 	}
-	box := pageBox(d, page)
-	rotation := pageRotation(d, page)
+	r := &renderer{doc: d, fonts: map[int]*pdfFont{},
+		softMasks: map[softMaskKey][]uint8{}, iccSpaces: map[int]*space{}}
+	box := r.pageBox(page)
+	rotation := r.pageRotation(page)
+	// A box or rotation the reader refused to inflate has latched the account:
+	// the page ends as ErrTooLarge below, as every other refusal does.
 	s := opt.scale()
 	// A box with no extent is not a box, and a scale is never zero, so
 	// rounding up always leaves at least one pixel.
@@ -205,26 +220,34 @@ func renderPageWith(d *reader.Document, i int, opt Options, mk func(*renderer) d
 	// cannot reach them. A page whose /Contents is filtered as an image — a
 	// JPEG where operators should be — arrives here with Data empty and a
 	// cause, and is refused rather than run.
-	// The error is dropped: PageContentDecoded returns one only when the page
-	// itself cannot be read, and it was read a few lines above. A /Contents
-	// that points at an object the file does not hold resolves to nothing
-	// rather than to an error, and a page with no content is a blank page —
-	// which is what this drew before and what other readers draw.
+	// The error is returned, never dropped: PageContentDecoded gives one when the
+	// reader REFUSED the content (its delivery ceiling, its budget), and a refusal
+	// that became an empty page would be a white page the caller takes for the
+	// document's own. A /Contents that points at an object the file does not hold
+	// resolves to nothing without an error, and a page with no content is a blank
+	// page — which is what this drew before and what other readers draw.
+	d.BeginOperation() // the ceiling bounds this render, not the life of the document
 	//
 	// The decoded content is bounded by the memory limit, not by the reader's own
 	// cap of 1 GiB: a few hundred bytes of Flate can name gigabytes of operators,
 	// and a page that needs more than the whole account for its text is refused
 	// while it inflates, not after.
-	dec, _ := d.PageContentDecodedLimit(i, opt.maxBytes(int64(w)*int64(h)))
+	dec, err := d.PageContentDecodedLimit(i, opt.maxBytes(int64(w)*int64(h)))
+	if err != nil {
+		return nil, nil, err
+	}
 	if len(dec.Data) == 0 && dec.Cause != nil {
 		return nil, nil, dec.Cause
 	}
 	content := dec.Data
 	resources, _ := d.GetDict(page, "Resources")
-	r := &renderer{doc: d, img: img, fonts: map[int]*pdfFont{},
-		softMasks: map[softMaskKey][]uint8{}, iccSpaces: map[int]*space{}}
+	r.img = img
 	rr = r
 	r.mem.limit = opt.maxBytes(int64(w) * int64(h))
+	// Every decode the document makes from here to the page's end is charged to
+	// this account, including the ones made inside pdffont, which no call site
+	// here could see. The document's own budget is put back on the way out.
+	defer r.installDecodeBudget()()
 	// The page's own decoded content is ONE copy, bounded above by MaxBytes and
 	// held for the whole page. It is not reserved: the account is the sum of the
 	// pieces that nest (a form inside a form, a tile inside a glyph), and this is
@@ -234,10 +257,17 @@ func renderPageWith(d *reader.Document, i int, opt Options, mk func(*renderer) d
 		r.dev = mk(r)
 	}
 	if !opt.AllLayers {
-		r.oc = readOptional(d)
+		r.oc = r.readOptional()
 	}
-	if opt.MaxDuration > 0 {
+	// Zero is the default bound, not no bound: with none, only maxOperations
+	// (4 million operations, each of which may fill a whole page) limited the
+	// work, which is hours. A negative duration is the caller's explicit choice
+	// to draw as long as it takes.
+	switch {
+	case opt.MaxDuration > 0:
 		r.deadline = clock().Add(opt.MaxDuration)
+	case opt.MaxDuration == 0 && defaultMaxDuration > 0:
+		r.deadline = clock().Add(defaultMaxDuration)
 	}
 	// The rasteriser polls this once per pixel row, so a single fill the file
 	// made enormous ends mid-way instead of after it. A row costs its width.
@@ -308,9 +338,9 @@ func (r *renderer) initialState(box [4]float64, rotation int, s float64) gstate 
 
 // pageBox is the area of the page that gets drawn: what it says should be
 // visible, or the paper it is on.
-func pageBox(d *reader.Document, page reader.Dict) [4]float64 {
+func (r *renderer) pageBox(page reader.Dict) [4]float64 {
 	for _, key := range []reader.Name{"CropBox", "MediaBox"} {
-		if b, ok := rectangle(d, page.Get(key)); ok {
+		if b, ok := r.rectangle(page.Get(key)); ok {
 			return b
 		}
 	}
@@ -318,8 +348,8 @@ func pageBox(d *reader.Document, page reader.Dict) [4]float64 {
 }
 
 // pageRotation reads a page's /Rotate, normalised to a right angle.
-func pageRotation(d *reader.Document, page reader.Dict) int {
-	n, ok := reader.ToInt(resolve(d, page.Get("Rotate")))
+func (r *renderer) pageRotation(page reader.Dict) int {
+	n, ok := reader.ToInt(r.resolve(page.Get("Rotate")))
 	if !ok || n%90 != 0 {
 		return 0
 	}
@@ -332,14 +362,14 @@ func pageRotation(d *reader.Document, page reader.Dict) int {
 
 // rectangle reads a PDF rectangle, normalised so the first corner is the lower
 // left one — files do write them the other way round.
-func rectangle(d *reader.Document, o reader.Object) ([4]float64, bool) {
+func (r *renderer) rectangle(o reader.Object) ([4]float64, bool) {
 	var out [4]float64
-	arr, ok := reader.ToArray(resolve(d, o))
+	arr, ok := reader.ToArray(r.resolve(o))
 	if !ok || len(arr) < 4 {
 		return out, false
 	}
 	for i := 0; i < 4; i++ {
-		v, ok := reader.ToFloat(resolve(d, arr[i]))
+		v, ok := reader.ToFloat(r.resolve(arr[i]))
 		if !ok {
 			return out, false
 		}
@@ -358,8 +388,23 @@ func rectangle(d *reader.Document, o reader.Object) ([4]float64, bool) {
 }
 
 // resolve follows an indirect reference. A document that opened cannot fail to
-// resolve one, so there is nothing to handle at every use.
-func resolve(d *reader.Document, o reader.Object) reader.Object {
-	out, _ := d.Resolve(o)
+// resolve one except by REFUSAL: the object lives in an object stream the
+// reader's budget would not inflate. That is the page being over what it may
+// spend, so it is latched, and the page ends with ErrTooLarge instead of drawing
+// as if the object were not there.
+func (r *renderer) resolve(o reader.Object) reader.Object {
+	out, err := r.doc.Resolve(o)
+	r.latch(err)
 	return out
+}
+
+// latch records a refusal of the reader (an over-budget decode, its delivery
+// ceiling) against the page: the page is over its account, which ends the walk
+// and is returned as [ErrTooLarge]. Every error the reader or pdffont gives
+// must reach it or a return (see TestEveryReaderErrorReachesTheRefusalHelper). A
+// page that ran out of time is not a refusal of size and is left to its clock.
+func (r *renderer) latch(err error) {
+	if errors.Is(err, reader.ErrOverBudget) && !errors.Is(err, ErrTimedOut) {
+		r.mem.over = true
+	}
 }

@@ -360,8 +360,9 @@ func TestOptionalContentReadsNothingFromADocumentThatSaysNothing(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d, refs := ocDoc(t, tc.props, 1)
-			o := readOptional(d)
+			doc, refs := ocDoc(t, tc.props, 1)
+			d := &renderer{doc: doc}
+			o := d.readOptional()
 			if len(o.off) != 0 {
 				t.Errorf("%d groups hidden, want none", len(o.off))
 			}
@@ -375,11 +376,12 @@ func TestOptionalContentReadsNothingFromADocumentThatSaysNothing(t *testing.T) {
 func TestAMembershipDictionaryCombinesItsGroups(t *testing.T) {
 	// /P says what makes the content visible. The four policies are the whole
 	// mechanism, and /AnyOn is what a document that names none of them means.
-	d, refs := ocDoc(t, func(g []reader.Object) reader.Object {
+	doc, refs := ocDoc(t, func(g []reader.Object) reader.Object {
 		return reader.Dict{"OCGs": reader.Array{g[0], g[1]},
 			"D": reader.Dict{"OFF": reader.Array{g[0]}}}
 	}, 2)
-	o := readOptional(d)
+	d := &renderer{doc: doc}
+	o := d.readOptional()
 	on, off := refs[1], refs[0]
 	for _, tc := range []struct {
 		policy string
@@ -435,6 +437,11 @@ func TestAMembershipDictionaryCombinesItsGroups(t *testing.T) {
 	if o.hidden(d, reader.Dict{"Type": reader.Name("OCG")}) {
 		t.Error("a group written in place was hidden")
 	}
+	// Only a membership dictionary reads /OCGs: a group that carries one is
+	// still a group, and a group written in place is shown.
+	if o.hidden(d, reader.Dict{"Type": reader.Name("OCG"), "OCGs": off}) {
+		t.Error("a group written in place was read as a membership dictionary")
+	}
 	// An /OCGs that is neither a reference nor an array names no group.
 	if o.hidden(d, reader.Dict{"Type": reader.Name("OCMD"), "OCGs": reader.Integer(1)}) {
 		t.Error("a malformed /OCGs hid its content")
@@ -446,7 +453,8 @@ func TestABDCThatNamesNoLayerHidesNothing(t *testing.T) {
 		return reader.Dict{"OCGs": reader.Array{g[0]},
 			"D": reader.Dict{"OFF": reader.Array{g[0]}}}
 	}, 1)
-	r := &renderer{doc: d, oc: readOptional(d)}
+	r := &renderer{doc: d}
+	r.oc = r.readOptional()
 	res := reader.Dict{"Properties": reader.Dict{"A": refs[0]}}
 	for _, tc := range []struct {
 		name     string

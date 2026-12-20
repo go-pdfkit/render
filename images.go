@@ -118,10 +118,15 @@ func Images(d *reader.Document, i int) (_ []Image, err error) {
 	// globals stream hold is reserved against one limit, which is the pixel
 	// budget at four bytes a pixel.
 	r.mem.limit = imagesMaxBytes
-	res, _ := reader.ToDict(resolve(d, page.Get("Resources")))
-	// The error is dropped for the reason [Page] drops it: it says the page
-	// itself could not be read, and the page was read a few lines above.
-	dec, _ := d.PageContentDecodedLimit(i, imagesMaxBytes)
+	res, _ := reader.ToDict(r.resolve(page.Get("Resources")))
+	// The error is returned, as [Page] returns it: a refused read is no page
+	// without pictures.
+	d.BeginOperation()
+	dec, err := d.PageContentDecodedLimit(i, imagesMaxBytes)
+	if err != nil {
+		return nil, err
+	}
+	r.latch(dec.Cause)
 	// The reader stopped at imagesMaxBytes, and nothing is reserved yet, so the
 	// content always fits: this is the account taking it in, never a refusal.
 	r.reserve(int64(len(dec.Data)))
@@ -209,8 +214,8 @@ func (r *renderer) firstVisit(entry reader.Object) bool {
 // refunded. That is the conservative direction and the only one that can be
 // checked in time.
 func (r *renderer) afford(dict reader.Dict) bool {
-	w := intOr(resolve(r.doc, dict.Get("Width")), 0)
-	h := intOr(resolve(r.doc, dict.Get("Height")), 0)
+	w := intOr(r.resolve(dict.Get("Width")), 0)
+	h := intOr(r.resolve(dict.Get("Height")), 0)
 	if w <= 0 || h <= 0 {
 		// decodeBase hands this one back as nothing without allocating.
 		return true
@@ -234,7 +239,7 @@ func (r *renderer) decoded(name string, object int, st *reader.Stream, res reade
 		return nil
 	}
 	if s := r.decodeBase(st.Dict, st.Raw, res); s != nil {
-		stencil, _ := reader.ToBool(resolve(r.doc, st.Dict.Get("ImageMask")))
+		stencil, _ := reader.ToBool(r.resolve(st.Dict.Get("ImageMask")))
 		out = append(out, Image{
 			Name:    name,
 			Object:  object,
@@ -252,7 +257,7 @@ func (r *renderer) decoded(name string, object int, st *reader.Stream, res reade
 	// is very often the one that is wrong: JBIG2 is almost never a page's
 	// content and almost always its mask.
 	for _, key := range []reader.Name{"SMask", "Mask"} {
-		ms, ok := reader.ToStream(resolve(r.doc, st.Dict.Get(key)))
+		ms, ok := reader.ToStream(r.resolve(st.Dict.Get(key)))
 		if !ok {
 			continue
 		}
@@ -323,7 +328,7 @@ func (r *renderer) inlineImage(im *reader.InlineImage, res reader.Dict) []Image 
 		return nil
 	}
 	r.inlines++
-	stencil, _ := reader.ToBool(resolve(r.doc, dict.Get("ImageMask")))
+	stencil, _ := reader.ToBool(r.resolve(dict.Get("ImageMask")))
 	return []Image{{
 		Name:    fmt.Sprintf("BI#%d", r.inlines),
 		Object:  0,
@@ -339,7 +344,7 @@ func (r *renderer) inlineImage(im *reader.InlineImage, res reader.Dict) []Image 
 // hasDecodeArray says whether a picture's samples were mapped through a
 // /Decode array on the way out.
 func (r *renderer) hasDecodeArray(dict reader.Dict) bool {
-	_, ok := reader.ToArray(resolve(r.doc, dict.Get("Decode")))
+	_, ok := reader.ToArray(r.resolve(dict.Get("Decode")))
 	return ok
 }
 
@@ -380,11 +385,12 @@ func (r *renderer) imagesDrawn(content []byte, res reader.Dict, depth int) []Ima
 	// is what this package draws; the error says nothing the operators do not.
 	// Scanned one operation at a time, never tokenised into a slice: an
 	// Operation is 64 bytes whatever the two bytes that wrote it.
-	scan := reader.NewContentScanner(content)
+	scan := r.doc.ContentScanner(content)
 	var out []Image
 	for {
 		op, more := scan.Next()
 		if !more {
+			r.scanEnded(scan)
 			break
 		}
 		if op.Operator == "BI" && op.Image != nil {
@@ -405,14 +411,14 @@ func (r *renderer) imagesDrawn(content []byte, res reader.Dict, depth int) []Ima
 		if entry == nil {
 			continue
 		}
-		st, ok := reader.ToStream(resolve(r.doc, entry))
+		st, ok := reader.ToStream(r.resolve(entry))
 		if !ok {
 			continue
 		}
 		if !r.firstVisit(entry) {
 			continue
 		}
-		sub, _ := reader.ToName(resolve(r.doc, st.Dict.Get("Subtype")))
+		sub, _ := reader.ToName(r.resolve(st.Dict.Get("Subtype")))
 		if sub == "Form" {
 			// A form with no resources of its own draws against the ones in
 			// force where it was drawn, which is what drawForm does.

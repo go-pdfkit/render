@@ -93,27 +93,27 @@ func (r *renderer) meshBits(dict reader.Dict, sh *shading) *meshBits {
 	if sh.fn != nil {
 		b.components = 1
 	}
-	b.coord = int(intOr(resolve(r.doc, dict.Get("BitsPerCoordinate")), 0))
+	b.coord = int(intOr(r.resolve(dict.Get("BitsPerCoordinate")), 0))
 	switch b.coord {
 	case 1, 2, 4, 8, 12, 16, 24, 32:
 	default:
 		return nil
 	}
-	b.comp = int(intOr(resolve(r.doc, dict.Get("BitsPerComponent")), 0))
+	b.comp = int(intOr(r.resolve(dict.Get("BitsPerComponent")), 0))
 	switch b.comp {
 	case 1, 2, 4, 8, 12, 16:
 	default:
 		return nil
 	}
 	if sh.kind != 5 {
-		b.flag = int(intOr(resolve(r.doc, dict.Get("BitsPerFlag")), 0))
+		b.flag = int(intOr(r.resolve(dict.Get("BitsPerFlag")), 0))
 		switch b.flag {
 		case 2, 4, 8:
 		default:
 			return nil
 		}
 	} else {
-		b.perRow = int(intOr(resolve(r.doc, dict.Get("VerticesPerRow")), 0))
+		b.perRow = int(intOr(r.resolve(dict.Get("VerticesPerRow")), 0))
 		if b.perRow < 2 || b.perRow > 1<<16 {
 			return nil
 		}

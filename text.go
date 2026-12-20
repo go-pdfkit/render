@@ -7,6 +7,7 @@ import (
 	"github.com/go-pdfkit/pdffont"
 	"github.com/go-pdfkit/reader"
 	"math"
+	"reflect"
 )
 
 // A textState is everything a show operator reads besides the string itself.
@@ -153,7 +154,7 @@ func (r *renderer) show(g *gstate, s []byte, resources reader.Dict) {
 		g.text.scale = 1
 	}
 	single := f.Kind() != pdffont.Composite
-	for _, code := range f.Codes(s) {
+	for _, code := range f.Font.Codes(s) {
 		if g.text.mode != modeInvisible && !r.suppressed() {
 			r.drawGlyph(g, f, code, resources)
 		}
@@ -252,12 +253,12 @@ func (r *renderer) paintGlyph(g *gstate, path *userPath, m geometry.Matrix, reso
 
 // drawType3Glyph runs the little content stream that is a Type 3 glyph.
 func (r *renderer) drawType3Glyph(g *gstate, f *pdfFont, code int, resources reader.Dict) {
-	name, ok := f.GlyphName(code)
-	if !ok || f.CharProcs() == nil || r.depth >= maxFormDepth {
+	name, ok := f.Font.GlyphName(code)
+	if !ok || f.Font.CharProcs() == nil || r.depth >= maxFormDepth {
 		return
 	}
-	entry := f.CharProcs().Get(reader.Name(name))
-	stream, ok := reader.ToStream(resolve(r.doc, entry))
+	entry := f.Font.CharProcs().Get(reader.Name(name))
+	stream, ok := reader.ToStream(r.resolve(entry))
 	if !ok {
 		return
 	}
@@ -283,7 +284,7 @@ func (r *renderer) drawType3Glyph(g *gstate, f *pdfFont, code int, resources rea
 	defer held()
 	inner := g.clone()
 	inner.ctm = r.glyphMatrix(g).Mul(f.fontMatrix)
-	res := f.Type3Resources()
+	res := f.Font.Type3Resources()
 	if res == nil {
 		res = resources
 	}
@@ -294,6 +295,13 @@ func (r *renderer) drawType3Glyph(g *gstate, f *pdfFont, code int, resources rea
 	r.run(content, res, inner)
 	r.depth--
 	r.tm, r.tlm = tm, tlm
+}
+
+// directFont is a font loaded from a dictionary written in place, with the
+// dictionary that is its key held, so that its address stays its identity.
+type directFont struct {
+	dict reader.Dict
+	font *pdfFont
 }
 
 // font finds and caches the font a name stands for.
@@ -310,7 +318,7 @@ func (r *renderer) font(o reader.Object, resources reader.Dict) *pdfFont {
 		if f, ok := r.fonts[ref.Num]; ok {
 			return f
 		}
-		dict, ok := reader.ToDict(resolve(r.doc, entry))
+		dict, ok := reader.ToDict(r.resolve(entry))
 		if !ok {
 			return nil
 		}
@@ -318,9 +326,28 @@ func (r *renderer) font(o reader.Object, resources reader.Dict) *pdfFont {
 		r.fonts[ref.Num] = f
 		return f
 	}
-	dict, ok := reader.ToDict(resolve(r.doc, entry))
+	dict, ok := reader.ToDict(r.resolve(entry))
 	if !ok {
 		return nil
 	}
-	return r.loadFont(dict)
+	// A font written in place has no object number to cache it by, and used to
+	// be read again at every Tf: a page of 4 million operations selecting one
+	// direct font read it 4 million times, and each read decodes its streams.
+	// The dictionary is a map the resources hold, so its identity is the key;
+	// every q-saved state that names it shares the one font.
+	//
+	// The entry KEEPS the dictionary it was keyed by. A bare address is only an
+	// identity while its owner is alive: let the dictionary be collected and a
+	// later one can be allocated at the same address and be handed this one's
+	// font. Held, the address cannot be reused while the key exists.
+	key := reflect.ValueOf(dict).Pointer()
+	if e, ok := r.directFonts[key]; ok {
+		return e.font
+	}
+	f := r.loadFont(dict)
+	if r.directFonts == nil {
+		r.directFonts = map[uintptr]directFont{}
+	}
+	r.directFonts[key] = directFont{dict: dict, font: f}
+	return f
 }

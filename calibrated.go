@@ -28,7 +28,7 @@ func (r *renderer) calDict(arr reader.Array) reader.Dict {
 	if len(arr) < 2 {
 		return nil
 	}
-	d, _ := reader.ToDict(resolve(r.doc, arr[1]))
+	d, _ := reader.ToDict(r.resolve(arr[1]))
 	return d
 }
 
@@ -36,13 +36,13 @@ func (r *renderer) calDict(arr reader.Array) reader.Dict {
 // was there and whole. A partial one is not used: a white point missing its
 // Z is not a white point.
 func (r *renderer) calFloats(d reader.Dict, key reader.Name, n int) ([]float64, bool) {
-	arr, ok := reader.ToArray(resolve(r.doc, d.Get(key)))
+	arr, ok := reader.ToArray(r.resolve(d.Get(key)))
 	if !ok || len(arr) != n {
 		return nil, false
 	}
 	out := make([]float64, n)
 	for i := range out {
-		v, ok := reader.ToFloat(resolve(r.doc, arr[i]))
+		v, ok := reader.ToFloat(r.resolve(arr[i]))
 		if !ok {
 			return nil, false
 		}
@@ -71,7 +71,7 @@ func (r *renderer) calGraySpace(arr reader.Array) *space {
 		return deviceGray
 	}
 	s := gfxcolor.NewCalGray(white)
-	if g, ok := reader.ToFloat(resolve(r.doc, d.Get("Gamma"))); ok && g > 0 {
+	if g, ok := reader.ToFloat(r.resolve(d.Get("Gamma"))); ok && g > 0 {
 		s.Gamma = g
 	}
 	return &space{name: "CalGray", components: 1, convert: func(v []float64) color.RGBA {

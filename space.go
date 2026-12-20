@@ -100,7 +100,7 @@ func (r *renderer) colourSpace(o reader.Object, resources reader.Dict, depth int
 	if depth > 8 {
 		return deviceGray
 	}
-	o = resolve(r.doc, o)
+	o = r.resolve(o)
 	if name, ok := reader.ToName(o); ok {
 		if s := deviceSpace(name); s != nil {
 			return s
@@ -116,7 +116,7 @@ func (r *renderer) colourSpace(o reader.Object, resources reader.Dict, depth int
 	if !ok || len(arr) == 0 {
 		return deviceGray
 	}
-	family, _ := reader.ToName(resolve(r.doc, arr[0]))
+	family, _ := reader.ToName(r.resolve(arr[0]))
 	return r.colourSpaceArray(family, arr, resources, depth)
 }
 
@@ -129,8 +129,8 @@ func (r *renderer) colourSpaceArray(family reader.Name, arr reader.Array, resour
 		// many components it has decides how its numbers are read -- which is
 		// what the specification says to fall back on.
 		if len(arr) > 1 {
-			if st, ok := reader.ToStream(resolve(r.doc, arr[1])); ok {
-				n, _ := reader.ToInt(resolve(r.doc, st.Dict.Get("N")))
+			if st, ok := reader.ToStream(r.resolve(arr[1])); ok {
+				n, _ := reader.ToInt(r.resolve(st.Dict.Get("N")))
 				sp := r.iccCached(arr[1], st, int(n))
 				if sp != nil {
 					return sp
@@ -221,7 +221,7 @@ func (r *renderer) indexedSpace(arr reader.Array, resources reader.Dict, depth i
 // lookupTable reads an indexed space's table, which a file may write as a
 // string or as a stream.
 func (r *renderer) lookupTable(o reader.Object) []byte {
-	resolved := resolve(r.doc, o)
+	resolved := r.resolve(o)
 	if s, ok := reader.ToString(resolved); ok {
 		return s
 	}
@@ -242,7 +242,7 @@ func (r *renderer) lookupTable(o reader.Object) []byte {
 func (r *renderer) separationSpace(family reader.Name, arr reader.Array, resources reader.Dict, depth int) *space {
 	n := 1
 	if family == "DeviceN" {
-		if names, ok := reader.ToArray(resolve(r.doc, arr[1])); ok {
+		if names, ok := reader.ToArray(r.resolve(arr[1])); ok {
 			n = len(names)
 		}
 	}

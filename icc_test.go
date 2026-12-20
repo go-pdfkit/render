@@ -393,7 +393,7 @@ func TestAProfileIsReadOncePerObject(t *testing.T) {
 func TestAnInlineProfileHasNoKey(t *testing.T) {
 	r, ref := iccDocWith(t, appleRGBProfile(), 3)
 	// Resolve the reference into the object itself, so the array holds no Ref.
-	inline := resolve(r.doc, ref)
+	inline := r.resolve(ref)
 	arr := reader.Array{reader.Name("ICCBased"), inline}
 	first := r.colourSpaceArray("ICCBased", arr, nil, 0)
 	second := r.colourSpaceArray("ICCBased", arr, nil, 0)
