@@ -397,7 +397,7 @@ func (r *renderer) tileCached(g *gstate, p *pattern, m, inv geometry.Matrix, cov
 	}
 	defer r.unreserve(held)
 	content := int64(len(p.content))
-	if !r.reserve(content) {
+	if !r.reserveUnbacked(content) { // decoded once, and kept by the decode cache
 		return
 	}
 	defer r.unreserve(content)

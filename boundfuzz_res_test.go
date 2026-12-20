@@ -276,14 +276,18 @@ func fuzzResources(cfg []byte) func(w *reader.Writer) reader.Dict {
 // sum, that page is a failure of the test and not of the renderer. The peak of
 // the account and the live heap are still judged whole, below.
 //
-// Two things make this looser than it reads, both on the side of silence: a path
-// is reserved at twice its size (segBytes), and a tile's content is reserved at
-// every tile though it is decoded once. Work that is repeated for no reason is
-// therefore not this oracle's to see; repeat_alloc_test.go and boxclip_test.go
-// pin the places where it was found.
+// A grant that allocates nothing is not taken off (reserveUnbacked): the edges
+// the rasteriser keeps from one paint to the next, and a tile's content, which
+// is decoded once. Credited, they hid the scratch of a dashed stroke, made anew
+// by each stroke: 128 MB at 4 MiB, the last of the seeds.
 //
-// Measured on 2026-12-20: the worst page known allocates 19.8 MB outside the
-// account at 4 MiB (64 nested functions) and 2.0 MB at 256 KiB.
+// One thing still makes this looser than it reads, on the side of silence: a
+// path is reserved at twice its size (segBytes). Work that is repeated for no
+// reason may therefore escape this oracle; repeat_alloc_test.go and
+// boxclip_test.go pin the places where it was found.
+//
+// Measured on 2026-12-20: the worst seed allocates about 20 MB outside the
+// account, at 4 MiB and at 256 KiB alike.
 const allocMultiple = 24
 
 // heapMultiple is how many times MaxBytes the heap may stand at once, sampled
@@ -364,7 +368,8 @@ func watchHeap(gate uint64) (stop func() uint64) {
 
 // countGranted has the account of the next page drawn add up what it grants, on
 // top of whatever drawHook a test has set, and returns how to read the sum and
-// how to put the hook back.
+// how to put the hook back. What reserveUnbacked was granted is left out: no
+// allocation stands behind it, so it excuses none.
 func countGranted() (granted func(*renderer) int64, restore func()) {
 	was := drawHook
 	var sum, last int64
@@ -385,9 +390,9 @@ func countGranted() (granted func(*renderer) int64, restore func()) {
 	}
 	return func(r *renderer) int64 {
 		if r.mem.over {
-			return sum
+			return sum - r.mem.unbacked
 		}
-		return sum + last
+		return sum + last - r.mem.unbacked
 	}, func() { drawHook = was }
 }
 
@@ -528,6 +533,9 @@ func resourceSeeds() [][2]string {
 		{e(10, 10, 10, 0), strings.Repeat("/Fm0 Do ", 500)},
 		{e(10, 10, 10, 0), "0.8 0.6 -0.6 0.8 40 0 cm " + strings.Repeat("/Fm0 Do ", 490)},
 		{e(7, 0, 0, 1), "0.8 0.6 -0.6 0.8 40 0 cm " + strings.Repeat("/GS0 gs ", 490)},
+		// As many dashed strokes as the content holds, each cut into thousands of
+		// dashes: 128 MB of scratch made anew by each stroke before gfx v0.45.1.
+		{"", strings.Repeat("[0.01] 0 d 0 50 m 1000000 50 l S ", 121)},
 	}
 }
 

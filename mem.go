@@ -57,6 +57,9 @@ type account struct {
 	// it to read what the process had allocated at that moment, so it can say
 	// that a refused reservation was followed by no allocation of its size.
 	probe func(call int, n int64)
+	// unbacked adds up what was granted to reserveUnbacked: bytes that are held
+	// but that no allocation made here stands behind. Only a test reads it.
+	unbacked int64
 }
 
 // segBytes is what a path segment is counted as: the segment itself, doubled
@@ -84,6 +87,20 @@ func (r *renderer) reserve(n int64) bool {
 	if m.used > m.peak {
 		m.peak = m.used
 	}
+	return true
+}
+
+// reserveUnbacked is reserve for bytes the caller does not go on to allocate:
+// storage that exists already and is used again, such as the rasteriser's edges,
+// or another holder's bytes counted a second time. The limit applies to them as
+// to any others. They are added up apart because the fuzz oracle takes what the
+// account granted off what the process allocated, and a grant that allocated
+// nothing would hide as many bytes of an allocation nobody asked for.
+func (r *renderer) reserveUnbacked(n int64) bool {
+	if !r.reserve(n) {
+		return false
+	}
+	r.mem.unbacked += n
 	return true
 }
 
@@ -272,7 +289,7 @@ const minEdgeBudget = 1 << 14
 // the page when the account was what stopped the path.
 func (r *renderer) settleEdges(budget int) {
 	n := int64(r.rz.EdgeCount()) * edgeBytes
-	if r.reserve(n) {
+	if r.reserveUnbacked(n) {
 		r.unreserve(n)
 	}
 	if budget > 0 && budget < minEdgeBudget && r.rz.Truncated() {
