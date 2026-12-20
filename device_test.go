@@ -52,9 +52,9 @@ func TestAUserPathIsMappedOncePerMatrix(t *testing.T) {
 // axis-aligned, and as the grid of the shape it is once it does not. The two
 // paint alike, so only the link they leave tells them apart.
 func TestARectangleClipIsCarriedAsARectangleOnlyWhenAxisAligned(t *testing.T) {
-	rect := [4]float64{5, 5, 10, 10}
+	rect := [4]float64{5, 5, 15, 15}
 	square := &userPath{}
-	addRect(square, rect[:])
+	addRect(square, []float64{5, 5, 10, 10})
 
 	for _, c := range []struct {
 		name string

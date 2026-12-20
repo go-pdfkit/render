@@ -262,14 +262,28 @@ func fuzzResources(cfg []byte) func(w *reader.Writer) reader.Dict {
 	}
 }
 
-// allocMultiple is how many times MaxBytes the process may really allocate to
-// draw one page. The account does not count what a decoder or the rasteriser
-// allocates for itself, so the bound is a stated multiple and not equality. It
-// was chosen by measurement: the worst seed below allocates 4.6 times MaxBytes
-// (the page itself and the decoders' own storage), and the self-test's mask
-// drawn with no account allocates more than the multiple. The dotted stroke the
-// fourth round found was 810 MB against a 256 MiB account, 3 times, but 200
-// times a 4 MiB one, which is the limit this fuzzer sets.
+// allocMultiple is how many times MaxBytes the process may allocate to draw one
+// page WITHOUT the account having granted it. The account does not count what a
+// decoder or the rasteriser allocates for itself, so the bound is a stated
+// multiple and not zero. The dotted stroke the fourth round found was 810 MB
+// against a 256 MiB account, 3 times, but 200 times a 4 MiB one, which is the
+// limit this fuzzer sets.
+//
+// What the account granted is taken off because MaxBytes bounds what is held AT
+// ONCE, and a reservation is the proof that it was: a form whose box is turned
+// needs a real clip grid each time it is drawn, so a page that draws it 24,000
+// times allocates 295 MB and never holds more than 0.5 MB. Judged on the plain
+// sum, that page is a failure of the test and not of the renderer. The peak of
+// the account and the live heap are still judged whole, below.
+//
+// Two things make this looser than it reads, both on the side of silence: a path
+// is reserved at twice its size (segBytes), and a tile's content is reserved at
+// every tile though it is decoded once. Work that is repeated for no reason is
+// therefore not this oracle's to see; repeat_alloc_test.go and boxclip_test.go
+// pin the places where it was found.
+//
+// Measured on 2026-12-20: the worst page known allocates 19.8 MB outside the
+// account at 4 MiB (64 nested functions) and 2.0 MB at 256 KiB.
 const allocMultiple = 24
 
 // heapMultiple is how many times MaxBytes the heap may stand at once, sampled
@@ -348,10 +362,41 @@ func watchHeap(gate uint64) (stop func() uint64) {
 	}
 }
 
+// countGranted has the account of the next page drawn add up what it grants, on
+// top of whatever drawHook a test has set, and returns how to read the sum and
+// how to put the hook back.
+func countGranted() (granted func(*renderer) int64, restore func()) {
+	was := drawHook
+	var sum, last int64
+	drawHook = func(r *renderer) {
+		if was != nil {
+			was(r)
+		}
+		probe := r.mem.probe
+		r.mem.probe = func(call int, n int64) {
+			if probe != nil {
+				probe(call, n)
+			}
+			// The probe is told before the account decides, and after a refusal it
+			// is told nothing more: only the last one asked for can be a refused
+			// one, and it is added when the next is asked for.
+			sum, last = sum+last, n
+		}
+	}
+	return func(r *renderer) int64 {
+		if r.mem.over {
+			return sum
+		}
+		return sum + last
+	}, func() { drawHook = was }
+}
+
 // boundViolations draws page 1 of d under MaxBytes limit and a one-second
 // budget and returns every promise the draw broke, in words. It returns none
 // when the page could not be opened at all, which is not what is judged.
 func boundViolations(d *reader.Document, limit int64) []string {
+	granted, restore := countGranted()
+	defer restore()
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
@@ -386,8 +431,8 @@ func boundViolations(d *reader.Document, limit int64) []string {
 	if heapPeak > heapMultiple*uint64(limit)+heapSlack {
 		bad = append(bad, fmt.Sprintf("the heap reached %d bytes for a %d byte limit (%.1f times)", heapPeak, limit, float64(heapPeak)/float64(limit)))
 	}
-	if got := after.TotalAlloc - before.TotalAlloc; got > allocMultiple*uint64(limit)+allocSlack {
-		bad = append(bad, fmt.Sprintf("%d bytes allocated for a %d byte limit (%.1f times)", got, limit, float64(got)/float64(limit)))
+	if got := int64(after.TotalAlloc-before.TotalAlloc) - granted(r); got > allocMultiple*limit+allocSlack {
+		bad = append(bad, fmt.Sprintf("%d bytes allocated that the account did not grant, for a %d byte limit (%.1f times)", got, limit, float64(got)/float64(limit)))
 	}
 	return bad
 }
@@ -471,6 +516,18 @@ func resourceSeeds() [][2]string {
 		{e(15, 8191, 8191, 0) + e(15, 8191, 8191, 0) + e(15, 8191, 8191, 0) + e(15, 8191, 8191, 1), tfNested(0, 20) + tfNested(1, 20) + tfNested(2, 20) + tfNested(3, 20)},
 		{"", "[0.01] 0 d 0 50 m 1000000 50 l S"},
 		{"", "0 0 m 1000000000 1000000000 -1000000000 1000000000 100 0 c f"},
+		// The fuzzer's find of 2026-12-20: what is drawn again and again at no
+		// cost to the account. A soft mask, a shading, a tiled pattern, a function
+		// of 64 parts and a form that draws itself, then the form and the mask
+		// under a turned matrix, where each drawing needs a clip grid of its own.
+		{e(7, 0, 0, 1), strings.Repeat("/GS0 gs ", 500)},
+		{e(9, 10, 10, 0), strings.Repeat("/Sh0 sh ", 500)},
+		{e(8, 10, 10, 0), "/Pattern cs /P0 scn " + strings.Repeat("0 0 100 100 re f ", 230)},
+		{e(13, 10, 10, 0), "/Pattern cs /P0x0 scn " + strings.Repeat("0 0 100 100 re f ", 230)},
+		{e(12, 10, 10, 0), strings.Repeat("/Sh0 sh ", 500)},
+		{e(10, 10, 10, 0), strings.Repeat("/Fm0 Do ", 500)},
+		{e(10, 10, 10, 0), "0.8 0.6 -0.6 0.8 40 0 cm " + strings.Repeat("/Fm0 Do ", 490)},
+		{e(7, 0, 0, 1), "0.8 0.6 -0.6 0.8 40 0 cm " + strings.Repeat("/GS0 gs ", 490)},
 	}
 }
 
@@ -489,7 +546,9 @@ func FuzzPageResources(f *testing.F) {
 		// behind the allowance, and what scales with the page shows.
 		for _, limit := range boundLimits {
 			if bad := boundViolations(d, limit); len(bad) > 0 {
-				t.Fatalf("MaxBytes %d: %s", limit, strings.Join(bad, "; "))
+				// The input is printed: on a CI runner the corpus file the fuzzer
+				// writes is lost with the machine, and the log is all that is left.
+				t.Fatalf("MaxBytes %d: %s\ncfg %q\ncontent %q", limit, strings.Join(bad, "; "), cfg, content)
 			}
 		}
 	})
@@ -506,15 +565,19 @@ func TestResourceSeedsStayWithinTheBound(t *testing.T) {
 			var a, b runtime.MemStats
 			stop := watchHeap(math.MaxUint64)
 			runtime.ReadMemStats(&a)
-			_, _, _ = renderPage(d, 1, Options{Scale: 1, MaxBytes: limit, MaxDuration: time.Second})
+			granted, restore := countGranted()
+			_, r, _ := renderPage(d, 1, Options{Scale: 1, MaxBytes: limit, MaxDuration: time.Second})
+			restore()
 			runtime.ReadMemStats(&b)
 			worstHeap = max(worstHeap, float64(stop())/float64(limit))
-			worst = max(worst, float64(b.TotalAlloc-a.TotalAlloc)/float64(limit))
+			if r != nil {
+				worst = max(worst, float64(int64(b.TotalAlloc-a.TotalAlloc)-granted(r))/float64(limit))
+			}
 			if bad := boundViolations(d, limit); len(bad) > 0 {
 				t.Errorf("seed %d, MaxBytes %d, %q: %s", i, limit, s[1][:min(len(s[1]), 60)], strings.Join(bad, "; "))
 			}
 		}
-		t.Logf("MaxBytes %d: worst allocation %.2f times, worst heap %.2f times (bounds %d and %d, plus %d and %d)",
+		t.Logf("MaxBytes %d: worst allocation outside the account %.2f times, worst heap %.2f times (bounds %d and %d, plus %d and %d)",
 			limit, worst, worstHeap, allocMultiple, heapMultiple, allocSlack, heapSlack)
 	}
 }

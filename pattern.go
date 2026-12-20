@@ -92,8 +92,8 @@ func (r *renderer) readPattern(name reader.Name, resources reader.Dict) *pattern
 }
 
 // paintShading puts a shading on the page wherever a coverage grid says to.
-// The grid is the shape being filled, or the whole clip when the sh operator
-// asked for the shading on its own.
+// The grid is the shape being filled, or nil when the sh operator asked for the
+// shading on its own, which covers the whole of the box.
 func (r *renderer) paintShading(g *gstate, sh *shading, m geometry.Matrix, cov []float64, ox, oy, w, h int, alpha float64) {
 	inv, ok := m.Invert()
 	if !ok || alpha <= 0 {
@@ -114,7 +114,10 @@ func (r *renderer) paintShading(g *gstate, sh *shading, m geometry.Matrix, cov [
 			return
 		}
 		for x := 0; x < w; x++ {
-			a := cov[y*w+x] * alpha
+			a := alpha
+			if cov != nil {
+				a *= cov[y*w+x]
+			}
 			if g.clip != nil {
 				a *= g.clip.at(ox+x, oy+y)
 			}
@@ -143,29 +146,18 @@ func (r *renderer) paintShading(g *gstate, sh *shading, m geometry.Matrix, cov [
 	}
 }
 
-// wholeClip is a coverage grid of one everywhere the clip allows, which is
-// what the sh operator paints over.
+// wholeClip is the box the sh operator paints over: that of the clip and not
+// the page, since nothing is painted past it, so a shading under a one-point
+// clip costs one point, whatever the size of the page.
 //
-// The grid is the box of the clip and not the page: nothing is painted past the
-// box, so a shading under a one-point clip costs a one-point grid, whatever the
-// size of the page.
-//
-// The grid is reserved for the time the caller holds it, and the caller gives
-// back what held says. A nil grid says the account would not stretch.
-func (r *renderer) wholeClip(g *gstate) (cov []float64, ox, oy, w, h int, held int64) {
-	ox, oy, w, h = 0, 0, r.img.W, r.img.H
+// It is a box and not a grid of ones. A page may ask for a shading again and
+// again, and a grid made each time is eight bytes a pixel each time, to say
+// nothing that the box does not.
+func (r *renderer) wholeClip(g *gstate) (ox, oy, w, h int) {
 	if g.clip != nil {
-		ox, oy, w, h = g.clip.ox, g.clip.oy, g.clip.w, g.clip.h
+		return g.clip.ox, g.clip.oy, g.clip.w, g.clip.h
 	}
-	held = int64(w) * int64(h) * 8
-	if !r.reserve(held) {
-		return nil, 0, 0, 0, 0, 0
-	}
-	cov = make([]float64, w*h)
-	for i := range cov {
-		cov[i] = 1
-	}
-	return cov, ox, oy, w, h, held
+	return 0, 0, r.img.W, r.img.H
 }
 
 // drawShading is the sh operator: paint a shading over everything the clip
@@ -201,14 +193,11 @@ func (r *renderer) drawShading(g *gstate, operands []reader.Object, resources re
 // measures it.
 func (r *renderer) paintCoverage(g *gstate, p *pattern, cov []float64, ox, oy, w, h int, c color.RGBA, alpha float64, resources reader.Dict) {
 	if p != nil {
-		// The rasteriser hands back its own scratch, which running a
-		// pattern's content would write over.
-		held := int64(len(cov)) * 8
-		if !r.reserve(held) {
-			return
-		}
-		defer r.unreserve(held)
-		r.fillWithPattern(g, p, append([]float64{}, cov...), ox, oy, w, h, alpha, resources)
+		// cov is the rasteriser's own scratch, which a pattern's content writes
+		// over as it runs: whoever reads it after that keeps a copy, and the
+		// others -- a shading runs no content, and tiles are drawn through a
+		// clip made before the first of them -- need none.
+		r.fillWithPattern(g, p, cov, ox, oy, w, h, alpha, resources)
 		return
 	}
 	r.paint(g, cov, ox, oy, w, h, c, alpha)
@@ -306,6 +295,10 @@ func (r *renderer) tile(g *gstate, p *pattern, m geometry.Matrix, cov []float64,
 	defer func() { r.unreserve(inner.owned) }()
 	r.depth++
 	defer func() { r.depth-- }()
+	// One state is lent for all the tiles: run copies it, and a state of its own
+	// for each would be garbage by the next.
+	cell := r.frame(gstate{})
+	defer r.release()
 	for j := j0; j <= j1; j++ {
 		for i := i0; i <= i1; i++ {
 			// Each tile is one operation and one area of drawing, so a
@@ -314,13 +307,13 @@ func (r *renderer) tile(g *gstate, p *pattern, m geometry.Matrix, cov []float64,
 			if r.ops++; r.ops > maxOperations || r.ranOut || r.charge(w*h) {
 				return
 			}
-			cell := inner.clone()
+			*cell = inner.clone()
 			cell.ctm = m.Mul(geometry.Matrix{Xx: 1, Yy: 1,
 				X0: float64(i) * xstep, Y0: float64(j) * ystep})
 			// ISO 32000-1:2008 8.7.3.1, Table 75: the /BBox "shall be used to
 			// clip the pattern cell", or one tile's overhang lands on its neighbour's.
-			r.clipToBox(&cell, [4]float64{p.bbox[0], p.bbox[1], p.bbox[2], p.bbox[3]})
-			r.run(p.content, p.resources, cell)
+			r.clipToBox(cell, [4]float64{p.bbox[0], p.bbox[1], p.bbox[2], p.bbox[3]})
+			r.run(p.content, p.resources, *cell)
 		}
 	}
 }
@@ -408,6 +401,14 @@ func (r *renderer) tileCached(g *gstate, p *pattern, m, inv geometry.Matrix, cov
 		return
 	}
 	defer r.unreserve(content)
+	// The shape is read after the cell has been drawn, and drawing the cell
+	// writes over the rasteriser's scratch, which is where it came from.
+	shape := int64(len(cov)) * 8
+	if !r.reserve(shape) {
+		return
+	}
+	defer r.unreserve(shape)
+	cov = append([]float64(nil), cov...)
 	paper := raster.New(cw, ch)
 	fill(paper, black)
 	painted := make([]float32, cw*ch)

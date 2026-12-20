@@ -149,7 +149,7 @@ func TestARectangleClipAnswersWithoutAGrid(t *testing.T) {
 	g := &gstate{}
 	rect := vector.Rect{X0: 4.5, Y0: 4, X1: 12, Y1: 11}
 	ox, oy, w, h, ok := rect.Box(20, 20)
-	r.narrowRect(g, rect, ox, oy, w, h, ok)
+	r.narrowRect(g, &rect, ox, oy, w, h, ok)
 
 	if g.clip == nil || g.clip.rect == nil {
 		t.Fatal("the clip kept no rectangle")
@@ -205,7 +205,7 @@ func TestARectangleClipThatHidesAPixelStopsTheChain(t *testing.T) {
 	b := vector.Rect{X0: 4, Y0: 4, X1: 16, Y1: 16}
 	for _, rect := range []vector.Rect{a, b} {
 		ox, oy, w, h, ok := rect.Box(20, 20)
-		r.narrowRect(g, rect, ox, oy, w, h, ok)
+		r.narrowRect(g, &rect, ox, oy, w, h, ok)
 	}
 	if got := g.clip.at(6, 8); got != 1 {
 		t.Errorf("at(6,8), inside both = %v, want 1", got)
@@ -228,7 +228,7 @@ func TestARectangleThatCoversNoPixel(t *testing.T) {
 	if ok {
 		t.Fatal("an empty rectangle claims a box")
 	}
-	r.narrowRect(g, rect, ox, oy, w, h, ok)
+	r.narrowRect(g, &rect, ox, oy, w, h, ok)
 	if g.clip == nil || g.clip.at(5, 5) != 0 {
 		t.Error("an empty rectangle still lets something through")
 	}
@@ -260,10 +260,10 @@ func TestARectangleThinnerThanASubScanline(t *testing.T) {
 
 	// And a chain stops at it: the second rectangle is never asked.
 	g := &gstate{}
-	r.narrowRect(g, rect, ox, oy, w, h, ok)
+	r.narrowRect(g, &rect, ox, oy, w, h, ok)
 	wide := vector.Rect{X0: 0, Y0: 0, X1: 20, Y1: 20}
 	wox, woy, ww, wh, wok := wide.Box(20, 20)
-	r.narrowRect(g, wide, wox, woy, ww, wh, wok)
+	r.narrowRect(g, &wide, wox, woy, ww, wh, wok)
 	if got := g.clip.at(8, 5); got != 0 {
 		t.Errorf("at(8,5) through the chain = %v, want 0", got)
 	}

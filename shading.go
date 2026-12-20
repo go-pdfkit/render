@@ -29,7 +29,13 @@ type shading struct {
 	background *color.RGBA
 	// mesh is set for the four kinds that carry their colours in a stream.
 	mesh *mesh
+	// in is what the function is asked, kept here because it is asked once a
+	// pixel.
+	in [2]float64
 }
+
+// unitSquare is the domain of a function-based shading that names none.
+var unitSquare = []float64{0, 1, 0, 1}
 
 // readShading reads a shading dictionary — or the dictionary of a shading
 // stream, since the mesh kinds are streams — into something that can be asked
@@ -150,12 +156,13 @@ func (s *shading) functionAt(x, y float64) (color.RGBA, bool) {
 	p := inv.TransformPoint(geometry.Point{X: x, Y: y})
 	d := s.domain
 	if len(d) < 4 {
-		d = []float64{0, 1, 0, 1}
+		d = unitSquare
 	}
 	if p.X < d[0] || p.X > d[1] || p.Y < d[2] || p.Y > d[3] {
 		return s.away()
 	}
-	return s.space.convert(s.fn.eval([]float64{p.X, p.Y})), true
+	s.in = [2]float64{p.X, p.Y}
+	return s.space.convert(s.fn.eval(s.in[:])), true
 }
 
 // axialAt reads a shading that changes along a line: where the point falls
@@ -249,6 +256,6 @@ func (s *shading) radialAt(x, y float64) (color.RGBA, bool) {
 // colourAt evaluates the shading's function at a parameter between nothing and
 // one, mapped onto whatever domain the shading named.
 func (s *shading) colourAt(t float64) (color.RGBA, bool) {
-	v := s.t0 + t*(s.t1-s.t0)
-	return s.space.convert(s.fn.eval([]float64{v})), true
+	s.in[0] = s.t0 + t*(s.t1-s.t0)
+	return s.space.convert(s.fn.eval(s.in[:1])), true
 }

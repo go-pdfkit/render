@@ -11,6 +11,11 @@ import (
 type function interface {
 	// eval maps the inputs to the outputs, both already clipped to whatever
 	// the function said its domain and range were.
+	//
+	// What comes back is the function's own and stands until its next eval: a
+	// shading asks once for every pixel, and a page may draw one hundreds of
+	// times, so a fresh slice each time is hundreds of megabytes of garbage
+	// for a page that holds a few kilobytes.
 	eval(in []float64) []float64
 	// outputs is how many numbers come back, so a caller can size its buffer
 	// before asking.
@@ -48,6 +53,7 @@ func (r *renderer) readFunction(o reader.Object, depth int) function {
 type sideBySide struct {
 	parts []function
 	n     int
+	out   []float64 // what eval gives back, written over by the next one
 }
 
 func (s *sideBySide) outputs() int {
@@ -60,11 +66,22 @@ func (s *sideBySide) outputs() int {
 }
 
 func (s *sideBySide) eval(in []float64) []float64 {
-	out := make([]float64, 0, s.outputs())
+	s.out = zeroed(s.out, s.outputs())[:0]
 	for _, p := range s.parts {
-		out = append(out, p.eval(in)...)
+		s.out = append(s.out, p.eval(in)...)
 	}
-	return out
+	return s.out
+}
+
+// zeroed is a buffer of n zeroes, in the one it is given when that is long
+// enough.
+func zeroed[T int | float64](buf []T, n int) []T {
+	if cap(buf) < n {
+		return make([]T, n)
+	}
+	buf = buf[:n]
+	clear(buf)
+	return buf
 }
 
 // readOneFunction reads a single function of whichever of the four kinds it
@@ -109,6 +126,7 @@ func (r *renderer) readOneFunction(o reader.Object, depth int) function {
 type functionBase struct {
 	domain []float64
 	rng    []float64
+	in     []float64 // what clipDomain gives back, written over by the next one
 }
 
 // readFunctionBase reads /Domain and /Range.
@@ -137,8 +155,9 @@ func (r *renderer) floatArray(o reader.Object) []float64 {
 }
 
 // clipDomain holds the inputs to what the function says it is defined over.
-func (b functionBase) clipDomain(in []float64) []float64 {
-	out := make([]float64, len(b.domain)/2)
+func (b *functionBase) clipDomain(in []float64) []float64 {
+	b.in = zeroed(b.in, len(b.domain)/2)
+	out := b.in
 	for i := range out {
 		v := 0.0
 		if i < len(in) {
@@ -151,7 +170,7 @@ func (b functionBase) clipDomain(in []float64) []float64 {
 
 // clipRange holds the outputs to what the function says they can be. A
 // function with no range stated leaves them alone.
-func (b functionBase) clipRange(out []float64) []float64 {
+func (b *functionBase) clipRange(out []float64) []float64 {
 	if len(b.rng) < 2*len(out) {
 		return out
 	}

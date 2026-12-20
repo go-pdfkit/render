@@ -40,7 +40,8 @@ func (r *renderer) run(content []byte, resources reader.Dict, from gstate) {
 	// The path is kept in user space, where the operators wrote it: the device
 	// maps it when the painting operator arrives. It is reused from one paint to
 	// the next. pathHeld is what it is reserved for in the account.
-	path := &userPath{}
+	path := r.borrowPath()
+	defer r.returnPath()
 	var pathHeld int64
 	// Everything this stream's states own is given back when it ends, however it
 	// ends: the state in force, every level still saved, and the path.
@@ -55,7 +56,7 @@ func (r *renderer) run(content []byte, resources reader.Dict, from gstate) {
 	var open bool
 	clip := noClip
 	// rect is the path so far when it is exactly one `re` and nothing else:
-	// x, y, width, height, in user space. isRect says it is set.
+	// the x and y of two opposite corners, in user space. isRect says it is set.
 	var rect [4]float64
 	var isRect bool
 	segments := 0
@@ -167,7 +168,7 @@ func (r *renderer) run(content []byte, resources reader.Dict, from gstate) {
 			// A `re` short of its four numbers builds nothing, so it must
 			// not be taken for a rectangle either.
 			if segments == 0 && len(n) >= 4 {
-				rect, isRect = [4]float64{n[0], n[1], n[2], n[3]}, true
+				rect, isRect = [4]float64{n[0], n[1], n[0] + n[2], n[1] + n[3]}, true
 			} else {
 				isRect = false
 			}
@@ -250,22 +251,29 @@ func (r *renderer) point(g *gstate, x, y float64) geometry.Point {
 	return g.ctm.TransformPoint(geometry.Point{X: x, Y: y})
 }
 
-// deviceRect is the `re` operator's rectangle in device space, or nil when the
-// transform in force turns it into something that is not axis-aligned.
+// deviceRect is a user-space rectangle in device space, or nil when the
+// transform in force turns it into something that is not axis-aligned. It is
+// given by two opposite corners and not by a width, because a width worked out
+// from corners does not always add back up to the corner it came from.
 //
 // It exists so that a clip which is a rectangle -- 91% of the clips in two
 // corpora of 3215 documents, and every one of the 192 on the page where this
 // renderer is furthest behind poppler -- can be carried as four numbers rather
 // than rasterised into a coverage grid. What vector.Rect answers is what the
 // rasteriser would have put in that grid, bit for bit.
-func (r *renderer) deviceRect(g *gstate, n []float64) *vector.Rect {
+func (r *renderer) deviceRect(g *gstate, box [4]float64) *vector.Rect {
 	if g.ctm.Xy != 0 || g.ctm.Yx != 0 {
 		// Rotated or skewed: the four corners are still a parallelogram, but
 		// not one whose coverage two ranges describe.
 		return nil
 	}
-	a := r.point(g, n[0], n[1])
-	b := r.point(g, n[0]+n[2], n[1]+n[3])
+	a := r.point(g, box[0], box[1])
+	b := r.point(g, box[2], box[3])
+	if !finite(a.X, a.Y, b.X, b.Y) {
+		// The rasteriser drops a vertex that is not a number or not a place, and
+		// draws what the others make. Four numbers cannot say that.
+		return nil
+	}
 	x0, x1 := a.X, b.X
 	if x1 < x0 {
 		x0, x1 = x1, x0

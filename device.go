@@ -30,7 +30,7 @@ type device interface {
 	// given in device pixels: how a face carried in one weight is made bold.
 	embolden(g *gstate, p *userPath, m geometry.Matrix, width float64, resources reader.Dict)
 	// clipPath narrows the clip of g to p, mapped by m. rect is the path's own
-	// x, y, width, height when isRect says it was exactly one rectangle, which a
+	// two opposite corners when isRect says it is exactly one rectangle, which a
 	// device may use to clip without building the shape. They are values, not a
 	// pointer, because a pointer given to an interface method escapes.
 	clipPath(g *gstate, p *userPath, m geometry.Matrix, rule vector.FillRule, rect [4]float64, isRect bool)
@@ -98,6 +98,10 @@ type userPath struct {
 }
 
 func (u *userPath) add(s userSeg) {
+	if u.segs == nil {
+		// A rectangle is five of them: one allocation and not four.
+		u.segs = make([]userSeg, 0, 8)
+	}
 	u.segs = append(u.segs, s)
 	u.valid = false
 }
@@ -209,11 +213,11 @@ func (d rasterDevice) embolden(g *gstate, p *userPath, m geometry.Matrix, width 
 func (d rasterDevice) clipPath(g *gstate, p *userPath, m geometry.Matrix, rule vector.FillRule, rect [4]float64, isRect bool) {
 	r := d.r
 	if isRect {
-		if dr := r.deviceRect(g, rect[:]); dr != nil {
+		if dr := r.deviceRect(g, rect); dr != nil {
 			// The shape is a rectangle and was known to be one before it was
 			// built, so it need not be rasterised to be clipped with.
 			ox, oy, w, h, ok := dr.Box(r.img.W, r.img.H)
-			r.narrowRect(g, *dr, ox, oy, w, h, ok)
+			r.narrowRect(g, dr, ox, oy, w, h, ok)
 			return
 		}
 	}
@@ -225,10 +229,8 @@ func (d rasterDevice) image(g *gstate, s *sampled) { d.r.drawImage(g, s) }
 
 func (d rasterDevice) shade(g *gstate, sh *shading) {
 	r := d.r
-	// A refused grid comes back empty and zero by zero, which paints nothing.
-	cov, ox, oy, w, h, held := r.wholeClip(g)
-	defer r.unreserve(held)
-	r.paintShading(g, sh, g.ctm, cov, ox, oy, w, h, g.fillAlpha)
+	ox, oy, w, h := r.wholeClip(g)
+	r.paintShading(g, sh, g.ctm, nil, ox, oy, w, h, g.fillAlpha)
 }
 
 // A rasterGroup is what a group keeps while its content runs: the part of the

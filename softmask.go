@@ -243,9 +243,10 @@ func (r *renderer) applyTransfer(mask []uint8, dict reader.Dict) {
 	// A transfer function takes one number and gives one back, so the whole
 	// of it is 256 values and every pixel is a lookup.
 	var table [256]uint8
+	in := make([]float64, 1)
 	for i := range table {
-		out := fn.eval([]float64{float64(i) / 255})
-		table[i] = byteOf(out[0])
+		in[0] = float64(i) / 255
+		table[i] = byteOf(fn.eval(in)[0])
 	}
 	for i, v := range mask {
 		mask[i] = table[v]

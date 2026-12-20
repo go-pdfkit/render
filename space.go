@@ -200,6 +200,8 @@ func (r *renderer) indexedSpace(arr reader.Array, resources reader.Dict, depth i
 	base := r.colourSpace(arr[1], resources, depth+1)
 	table := r.lookupTable(arr[3])
 	s := &space{name: "Indexed", components: 1, lookup: table, base: base}
+	// comps is the row of the table being read, kept from one pixel to the next.
+	var comps []float64
 	s.convert = func(v []float64) color.RGBA {
 		i := int(math.Round(at(v, 0)))
 		if i < 0 {
@@ -209,7 +211,7 @@ func (r *renderer) indexedSpace(arr reader.Array, resources reader.Dict, depth i
 		if start+base.components > len(table) {
 			return color.RGBA{A: 255}
 		}
-		comps := make([]float64, base.components)
+		comps = zeroed(comps, base.components)
 		for k := range comps {
 			comps[k] = float64(table[start+k]) / 255
 		}
