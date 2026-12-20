@@ -80,24 +80,26 @@ func TestAStandInChosenBlindIsNotAFont(t *testing.T) {
 }
 
 // A font already handed out reads the document again for a Type 3 procedure. The
-// answer is the one of a code that has none, so Err is what tells a refusal.
+// answer is the one of a code that has none, so Err is what tells a refusal. A
+// stream is never in an object stream, so it is a reference to it that is.
 func TestARefusedType3ProcedureIsToldByErr(t *testing.T) {
 	for _, c := range farLimits {
 		t.Run(c.name, func(t *testing.T) {
 			d := pageWithFontDictOn(t, reader.NewPackedWriter("1.7"), "", func(w *reader.Writer) reader.Dict {
+				proc := w.Add(&reader.Stream{Dict: reader.Dict{}, Raw: []byte("0 0 1 1 re f")})
 				return reader.Dict{"Type": reader.Name("Font"), "Subtype": reader.Name("Type3"),
 					"FontMatrix": reader.Array{reader.Real(0.001), reader.Integer(0), reader.Integer(0),
 						reader.Real(0.001), reader.Integer(0), reader.Integer(0)},
 					"Encoding":  reader.Dict{"Differences": reader.Array{reader.Integer(97), reader.Name("a")}},
-					"CharProcs": reader.Dict{"a": farObject(w, reader.Integer(0))}}
+					"CharProcs": reader.Dict{"a": farObject(w, proc)}}
 			})
 			o, entry := outlinerOn(t, d, c.limit)
 			gf, ok := o.Font(entry)
 			if !ok || o.Err() != nil {
 				t.Fatalf("the font was not read: ok %v, Err %v", ok, o.Err())
 			}
-			if _, ok := gf.Type3Proc('a'); ok {
-				t.Fatal("a number was taken for a glyph procedure")
+			if _, ok := gf.Type3Proc('a'); ok == c.over {
+				t.Errorf("Type3Proc says %v, want refused %v", ok, c.over)
 			}
 			if err := o.Err(); errors.Is(err, ErrTooLarge) != c.over {
 				t.Errorf("Err is %v, want refused %v", err, c.over)

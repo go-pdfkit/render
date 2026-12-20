@@ -120,7 +120,7 @@ func (g *GlyphFont) Simple() bool { return g.f.Kind() != pdffont.Composite }
 // draw: a composite font with a vertical CMap (Identity-V, a name ending in
 // -V, or a CMap stream with WMode 1). A caller that cannot reproduce what the
 // renderer draws should refuse it. It is also false when the reader refused to
-// decode the encoding, which [Outliner.Err] tells.
+// decode what holds the encoding or its WMode, which [Outliner.Err] tells.
 func (g *GlyphFont) Vertical() bool {
 	if g.f.Kind() != pdffont.Composite {
 		return false
