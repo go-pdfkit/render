@@ -36,7 +36,7 @@ func TestWatchHeapCountsLiveBytesNotGarbage(t *testing.T) {
 			} else {
 				sink = b
 			}
-			if v := confirmedHeap(s, base, gate); v > hi {
+			if v := confirmedHeap(s, base, gate, runtime.GC); v > hi {
 				hi = v
 			}
 		}
@@ -47,16 +47,47 @@ func TestWatchHeapCountsLiveBytesNotGarbage(t *testing.T) {
 		return 0
 	}
 	// A sampler that never confirmed would read all 64 MiB of garbage; one that
-	// does reads what the churn allocated between its collection and its read
-	// (a few chunks, more when the machine is loaded: 17.8 MB was measured on a
-	// shared machine against the 16 MB this once asserted). Half of what was
-	// allocated separates the two with a wide margin on either side.
+	// does reads what was live, one chunk, or the garbage that was still below
+	// the gate. Half of what was allocated separates the two.
 	if got := churn(false); got > rounds*chunk/2 {
 		t.Errorf("garbage read as live: %d bytes held after the draw, one chunk kept", got)
 	}
 	runtime.GC()
 	if got := churn(true); got < 48<<20 {
 		t.Errorf("64 MiB kept alive read as %d bytes", got)
+	}
+	_ = sink
+}
+
+// The page does not stop for the look: what it allocates and drops between the
+// collection and the read is garbage too. Here it drops 64 MiB there, every
+// time, which a starved sampler sees only on a loaded machine.
+func TestConfirmedHeapLeavesOutWhatWasDroppedAfterTheCollection(t *testing.T) {
+	prev := debug.SetGCPercent(-1)
+	defer debug.SetGCPercent(prev)
+	const chunk, gate = 1 << 20, 8 << 20
+	var sink []byte
+	drop := func() {
+		for i := 0; i < 64; i++ {
+			sink = make([]byte, chunk)
+		}
+	}
+	s := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+	runtime.GC()
+	metrics.Read(s)
+	base := s[0].Value.Uint64()
+	drop() // past the gate, so that the look confirms
+	collected := false
+	got := confirmedHeap(s, base, gate, func() {
+		runtime.GC()
+		drop()
+		collected = true
+	})
+	if !collected {
+		t.Fatal("64 MiB past a gate of 8 were not confirmed")
+	}
+	if got > base+gate {
+		t.Errorf("%d bytes read as live above the base, one chunk of %d kept", got-base, chunk)
 	}
 	_ = sink
 }

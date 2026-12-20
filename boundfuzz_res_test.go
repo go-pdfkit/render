@@ -309,15 +309,20 @@ const (
 )
 
 // confirmedHeap is one look at the heap: it reads the objects-not-yet-swept
-// count and, when that stands more than gate above base, collects and reads
-// again, so that what is returned past gate is live heap.
-func confirmedHeap(s []metrics.Sample, base, gate uint64) uint64 {
+// count and, when that stands more than gate above base, calls collect (which is
+// [runtime.GC]) and returns what that collection marked live.
+//
+// It is not the first count read a second time: the page goes on drawing between
+// the collection and the read, and that count takes in all it has dropped since.
+// A NetBSD runner read 65.7 MB so, on 2026-12-20, for a page that holds 5.
+func confirmedHeap(s []metrics.Sample, base, gate uint64, collect func()) uint64 {
 	metrics.Read(s)
 	v := s[0].Value.Uint64()
 	if v > base && v-base > gate {
-		runtime.GC()
-		metrics.Read(s)
-		v = s[0].Value.Uint64()
+		collect()
+		live := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+		metrics.Read(live)
+		v = live[0].Value.Uint64()
 	}
 	return v
 }
@@ -330,7 +335,7 @@ func confirmedHeap(s []metrics.Sample, base, gate uint64) uint64 {
 // The sample counts every object not yet swept, garbage included, so a page
 // that allocates and drops many short-lived buffers reads high without holding
 // anything. A sample that rises above gate is therefore confirmed: the sampler
-// runs a collection and reads again, and only what survives it is kept. What is
+// runs a collection and keeps only what that collection marked. What is
 // reported past gate is live heap; below gate it is the raw sample, which is
 // only ever compared with gate and logged. A gate of math.MaxUint64 never
 // confirms.
@@ -346,7 +351,7 @@ func watchHeap(gate uint64) (stop func() uint64) {
 		s := []metrics.Sample{{Name: sample[0].Name}}
 		var hi uint64
 		for {
-			if v := confirmedHeap(s, base, gate); v > hi {
+			if v := confirmedHeap(s, base, gate, runtime.GC); v > hi {
 				hi = v
 			}
 			select {
