@@ -12,7 +12,13 @@ import (
 // loader.
 func pageWithFontDict(t *testing.T, content string, font func(w *reader.Writer) reader.Dict) *reader.Document {
 	t.Helper()
-	w := reader.NewWriter("1.7")
+	return pageWithFontDictOn(t, reader.NewWriter("1.7"), content, font)
+}
+
+// pageWithFontDictOn is pageWithFontDict on the caller's writer, which is what
+// chooses whether the objects are packed into object streams.
+func pageWithFontDictOn(t *testing.T, w *reader.Writer, content string, font func(w *reader.Writer) reader.Dict) *reader.Document {
+	t.Helper()
 	pagesRef := w.Reserve()
 	page := w.Add(reader.Dict{
 		"Type": reader.Name("Page"), "Parent": pagesRef,

@@ -201,6 +201,12 @@ func (r *renderer) loadFont(dict reader.Dict) *pdfFont {
 	}
 	if f.program == nil {
 		r.attachStandIn(f)
+		// Choosing a stand-in reads the font's name and its descriptor again, and
+		// those may sit in an object stream the reader refuses: the face picked
+		// without them is not the one the document asked for.
+		if r.mem.over {
+			return nil
+		}
 	}
 	return f
 }
@@ -209,8 +215,10 @@ func (r *renderer) loadFont(dict reader.Dict) *pdfFont {
 // its outlines can be drawn.
 //
 // It says false when the reader refused to decode the program, and when the page
-// cannot hold it, which it reserves for the page once the program has read: the decode that produced it was bounded
-// in flight, and the bytes are what the parsed font keeps.
+// cannot hold it, which it reserves for the page once the program has read: the
+// decode that produced it was bounded in flight, and the bytes are what the
+// parsed font keeps. A decode that ran out of time is not a refusal: it leaves
+// the font without a program, and the page ends on its clock.
 func (r *renderer) attachProgram(f *pdfFont) bool {
 	key, data, ok := f.Font.Program()
 	// The program is decoded by the call above and not by pdffont.Read, so a

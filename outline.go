@@ -65,13 +65,18 @@ func (o *Outliner) Font(entry reader.Object) (gf *GlyphFont, ok bool) {
 	return &GlyphFont{f, o.r}, true
 }
 
-// Err says why a font could not be read when the cause was a refusal and not a
-// document that is damaged: [ErrTooLarge] when a font's decode went past what
-// the reader allows. [Outliner.Font] answers "not a font" for it too, and this
-// is what tells the two apart. It is nil otherwise. A refusal stays: once Err
-// is not nil every font read afterwards is refused (one already read is still
-// handed out), so a caller must look here before it treats a text as having no
-// font.
+// Err says that something a font needed was refused, as opposed to missing or
+// damaged: [ErrTooLarge] when a decode went past what the reader allows. It is
+// nil otherwise.
+//
+// Looking here only when [Outliner.Font] says "not a font" is not enough. A font
+// already handed out reads the document again in [GlyphFont.Vertical] and
+// [GlyphFont.Type3Proc], which answer false when that read is refused, as they
+// do when there is nothing to find. So a caller must look here after it has used
+// a font and before it keeps what it made of the answers.
+//
+// A refusal stays: once Err is not nil every font read afterwards is refused
+// (one already read is still handed out).
 func (o *Outliner) Err() error {
 	if o.r.mem.over {
 		return ErrTooLarge
@@ -114,7 +119,8 @@ func (g *GlyphFont) Simple() bool { return g.f.Kind() != pdffont.Composite }
 // Vertical says the font is written top to bottom, which this package does not
 // draw: a composite font with a vertical CMap (Identity-V, a name ending in
 // -V, or a CMap stream with WMode 1). A caller that cannot reproduce what the
-// renderer draws should refuse it.
+// renderer draws should refuse it. It is also false when the reader refused to
+// decode the encoding, which [Outliner.Err] tells.
 func (g *GlyphFont) Vertical() bool {
 	if g.f.Kind() != pdffont.Composite {
 		return false
@@ -194,7 +200,8 @@ func (g *GlyphFont) Outline(code int) (out []GlyphSeg, found bool) {
 
 // Type3Proc is the glyph procedure of a Type 3 font for a code: a content
 // stream that draws the glyph in glyph space, which [GlyphFont.FontMatrix]
-// maps to text space.
+// maps to text space. It is false when the font has none for the code, and when
+// the reader refused to decode it, which [Outliner.Err] tells.
 func (g *GlyphFont) Type3Proc(code int) (*reader.Stream, bool) {
 	// Only a Type 3 font has /CharProcs, and a code with no name finds nothing
 	// in them: both read as no procedure.
