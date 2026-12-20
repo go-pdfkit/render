@@ -116,6 +116,43 @@ func TestABoxWithAFarCornerClipsAsANearOne(t *testing.T) {
 	}
 }
 
+// A corner that is a number can be put past the last one by the matrix, on one
+// axis alone. The outline loses that corner and lets nothing through, and the
+// box has to agree with it: as four numbers it would let through a band of the
+// page. An infinite corner in the file does not show this, because the zero in
+// the matrix makes its other coordinate not a number, which is refused later.
+func TestABoxTheMatrixOverflowsClipsAsItsOutline(t *testing.T) {
+	const huge = 1e200
+	wide := geometry.Matrix{Xx: huge, Yy: 1}
+	tall := geometry.Matrix{Xx: 1, Yy: huge}
+	for _, c := range []struct {
+		name string
+		m    geometry.Matrix
+		box  [4]float64
+	}{
+		{"right", wide, [4]float64{5 / huge, 5, huge, 15}},
+		{"left", wide, [4]float64{-huge, 5, 15 / huge, 15}},
+		{"left and right", wide, [4]float64{-huge, 5, huge, 15}},
+		{"bottom", tall, [4]float64{5, 5 / huge, 15, huge}},
+		{"top", tall, [4]float64{5, -huge, 15, 15 / huge}},
+		{"top and bottom", tall, [4]float64{5, -huge, 15, huge}},
+	} {
+		r := &renderer{img: raster.New(40, 40)}
+		a, b := &gstate{ctm: c.m}, &gstate{ctm: c.m}
+		r.clipToBox(a, c.box)
+		drawnBox(r, b, c.box)
+	pixels:
+		for y := 0; y < 40; y++ {
+			for x := 0; x < 40; x++ {
+				if got, want := a.clip.at(x, y), b.clip.at(x, y); got != want {
+					t.Errorf("%s: %v let through at %d,%d, and %v by the outline", c.name, got, x, y, want)
+					break pixels
+				}
+			}
+		}
+	}
+}
+
 // A box that holds all of what is already let through narrows nothing, so the
 // clip is left as it was; one that cuts into it, or only touches the pixels at
 // its edge in part, adds its link.
