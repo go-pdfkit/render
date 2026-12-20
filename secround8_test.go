@@ -81,6 +81,18 @@ func TestAnOutlinerAnswersNotAFontWhenTheAccountRefusesIt(t *testing.T) {
 	if gf, ok := o.Font(fonts["F"]); ok || gf != nil {
 		t.Fatalf("a refused font was handed out: %v %v", gf, ok)
 	}
+	// The refusal is cached by reference. Asked again, the same font used to
+	// come back as ok with nothing in it, and its first method call panicked.
+	if _, isRef := fonts["F"].(reader.Ref); !isRef {
+		t.Fatalf("the font entry is a %T, so the cache is not exercised", fonts["F"])
+	}
+	loads := o.r.fontLoads
+	if gf, ok := o.Font(fonts["F"]); ok || gf != nil {
+		t.Fatalf("a refused font was handed out the second time: %v %v", gf, ok)
+	}
+	if o.r.fontLoads != loads {
+		t.Fatalf("a refused font was read again: %d loads, then %d", loads, o.r.fontLoads)
+	}
 	// "Not a font" is also what a damaged font answers; Err tells them apart.
 	if err := o.Err(); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("the refusal is not told apart from a damaged font: %v", err)

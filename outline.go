@@ -43,6 +43,11 @@ func (o *Outliner) Font(entry reader.Object) (gf *GlyphFont, ok bool) {
 	}()
 	if ref, isRef := entry.(reader.Ref); isRef {
 		if f, hit := o.r.fonts[ref.Num]; hit {
+			// A refused font is remembered too, so that it is not read again:
+			// it stays "not a font" however often it is asked for.
+			if f == nil {
+				return nil, false
+			}
 			return &GlyphFont{f, o.r}, true
 		}
 	}
