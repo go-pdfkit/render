@@ -17,6 +17,10 @@ type sampledFn struct {
 	n       int // outputs per sample
 	samples []byte
 	r       *renderer // whose clock a long evaluation answers to; nil outside a page
+
+	// What one eval works in, kept for the next.
+	idx, at   []int
+	frac, out []float64
 }
 
 const (
@@ -90,8 +94,9 @@ func (r *renderer) readSampled(base functionBase, dict reader.Dict, stream *read
 func (f *sampledFn) eval(in []float64) []float64 {
 	x := f.clipDomain(in)
 	// Where in the grid each input falls, and how far between two rows.
-	idx := make([]int, len(x))
-	frac := make([]float64, len(x))
+	f.idx, f.at = zeroed(f.idx, len(x)), zeroed(f.at, len(x))
+	f.frac, f.out = zeroed(f.frac, len(x)), zeroed(f.out, f.n)
+	idx, at, frac, out := f.idx, f.at, f.frac, f.out
 	for i, v := range x {
 		e := interpolate(v, f.domain[2*i], f.domain[2*i+1], f.encode[2*i], f.encode[2*i+1])
 		e = clampTo(e, 0, float64(f.size[i]-1))
@@ -101,13 +106,13 @@ func (f *sampledFn) eval(in []float64) []float64 {
 		}
 		frac[i] = e - float64(idx[i])
 	}
-	out := make([]float64, f.n)
 	maxValue := float64(uint64(1)<<uint(f.bps) - 1)
 	// Only an input that falls between two rows mixes two samples; one that
 	// falls on a row names it. Past maxMixedInputs of the mixing inputs the
 	// rest snap to the nearer row, so that one evaluation is never more than
 	// 1<<maxMixedInputs corners however many inputs the function declares.
-	var mixed []int
+	var mixing [maxMixedInputs]int
+	mixed := mixing[:0]
 	for i := range x {
 		if frac[i] == 0 || idx[i]+1 > f.size[i]-1 {
 			continue
@@ -122,7 +127,6 @@ func (f *sampledFn) eval(in []float64) []float64 {
 	}
 	// Every corner of the cell the point sits in, weighted by how near it is.
 	corners := 1 << uint(len(mixed))
-	at := make([]int, len(x))
 	// The corners are the work of this call, and are charged to the page's
 	// clock before they are walked: a page past its deadline walks none.
 	if f.r != nil && f.r.charge(corners*f.n) {
@@ -188,6 +192,7 @@ type exponential struct {
 	functionBase
 	c0, c1 []float64
 	n      float64
+	out    []float64 // what eval gives back, written over by the next one
 }
 
 func (f *exponential) outputs() int { return len(f.c0) }
@@ -228,7 +233,8 @@ func (f *exponential) eval(in []float64) []float64 {
 		}
 		p = math.Pow(t, f.n)
 	}
-	out := make([]float64, len(f.c0))
+	f.out = zeroed(f.out, len(f.c0))
+	out := f.out
 	for i := range out {
 		out[i] = f.c0[i] + p*(f.c1[i]-f.c0[i])
 	}
@@ -242,6 +248,7 @@ type stitching struct {
 	parts  []function
 	bounds []float64
 	encode []float64
+	one    [1]float64 // the input handed to the part in force
 }
 
 func (f *stitching) outputs() int {
@@ -294,8 +301,8 @@ func (f *stitching) eval(in []float64) []float64 {
 	if k < len(f.bounds) {
 		hi = f.bounds[k]
 	}
-	e := interpolate(t, lo, hi, f.encode[2*k], f.encode[2*k+1])
-	return f.clipRange(f.parts[k].eval([]float64{e}))
+	f.one[0] = interpolate(t, lo, hi, f.encode[2*k], f.encode[2*k+1])
+	return f.clipRange(f.parts[k].eval(f.one[:]))
 }
 
 func maxInt(a, b int) int {

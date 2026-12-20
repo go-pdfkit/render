@@ -341,6 +341,14 @@ func everyReservation() map[string]struct {
 		"a tiling pattern": {"/Pattern cs /P1 scn 10 10 80 80 re f", func(w *reader.Writer) reader.Dict {
 			return reader.Dict{"Pattern": reader.Dict{"P1": hatchPattern(w, 1, "0 0 1 rg 0 0 20 8 re f")}}
 		}},
+		// More than maxTiles cells, so one is drawn and the shape is filled from it.
+		"a fine tiling pattern": {"/Pattern cs /P1 scn 10 10 80 80 re f", func(w *reader.Writer) reader.Dict {
+			return reader.Dict{"Pattern": reader.Dict{"P1": w.Add(&reader.Stream{Dict: reader.Dict{
+				"PatternType": reader.Integer(1), "PaintType": reader.Integer(1), "TilingType": reader.Integer(1),
+				"BBox": nums(0, 0, 1, 1), "XStep": reader.Integer(1), "YStep": reader.Integer(1),
+				"Resources": reader.Dict{},
+			}, Raw: []byte("0 0 1 rg 0 0 1 1 re f")})}}
+		}},
 		"a soft mask":             {"/GS0 gs 0 0 100 100 re f", masked},
 		"a masked group":          {"/GS0 gs /F1 Do", masked},
 		"a faded group":           {"/GS1 gs /F1 Do", masked},
@@ -492,11 +500,16 @@ func TestEachAllocationAFileSizesIsReservedFor(t *testing.T) {
 		{"a soft mask", false, px, "a mask held by the state that names it", 1},
 		{"a soft mask", false, 9 * px, "the paper a mask is drawn on", 1},
 		{"a soft mask written once", false, px, "a mask kept in the cache", 1},
-		// The grid the sh operator paints over, the two papers a fallback is drawn
-		// on, and the grid the rasteriser's shading is painted through.
-		{"a mesh", true, 8 * px, "the grids and papers of a shading drawn as a picture", 3},
-		{"sh", true, 8 * px, "the grids and papers of a shading drawn as a picture", 3},
-		{"a tiling pattern", false, 8 * 80 * 80, "the copy of the grid a pattern is run through", 1},
+		// The two papers a fallback is drawn on. The sh operator paints over a box
+		// and makes no grid, so there is no reservation for one: see
+		// TestAShadingOverTheWholeClipMakesNoGrid.
+		{"a mesh", true, 8 * px, "the papers of a shading drawn as a picture", 1},
+		{"sh", true, 8 * px, "the papers of a shading drawn as a picture", 1},
+		// Tiles that are replayed are drawn through a clip made of the shape, and
+		// the shape is not read again; a cell that is cached is drawn first and
+		// the shape read after it, so that one keeps a copy.
+		{"a tiling pattern", false, 4 * 80 * 80, "the clip the tiles are drawn through", 1},
+		{"a fine tiling pattern", false, 8 * 80 * 80, "the copy of the shape a cached cell fills", 1},
 	} {
 		page := pages[c.page]
 		build := page.build

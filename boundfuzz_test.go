@@ -44,6 +44,13 @@ func FuzzPageBounded(f *testing.F) {
 		if len(content) > 1<<12 {
 			return
 		}
+		// On a CI runner the corpus file the fuzzer writes is lost with the
+		// machine, and the log is all that is left of the input.
+		defer func() {
+			if t.Failed() {
+				t.Logf("content %q", content)
+			}
+		}()
 		d := shadedPage(t, string(content), emptyResources)
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)

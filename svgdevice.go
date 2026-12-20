@@ -401,7 +401,7 @@ func (d *svgDevice) clipPath(g *gstate, p *userPath, m geometry.Matrix, fr vecto
 	parent := d.clips[g.svgClip] // the zero clip when there is none
 	if isRect && m.Xy == 0 && m.Yx == 0 && (g.svgClip == "" || parent.rect) {
 		a := m.TransformPoint(geometry.Point{X: rect[0], Y: rect[1]})
-		b := m.TransformPoint(geometry.Point{X: rect[0] + rect[2], Y: rect[1] + rect[3]})
+		b := m.TransformPoint(geometry.Point{X: rect[2], Y: rect[3]})
 		x0, x1 := math.Min(a.X, b.X), math.Max(a.X, b.X)
 		y0, y1 := math.Min(a.Y, b.Y), math.Max(a.Y, b.Y)
 		if finite(x0, y0, x1, y1) {

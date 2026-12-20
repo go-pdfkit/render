@@ -2,6 +2,7 @@ package render
 
 import (
 	"math"
+	"slices"
 	"strconv"
 
 	"github.com/go-pdfkit/reader"
@@ -15,6 +16,11 @@ type calculator struct {
 	functionBase
 	body []psOp
 	n    int
+	// stack, blocks and out are what a run works in, kept from one run to the
+	// next: a shading runs its program once a pixel.
+	stack  []float64
+	blocks [][]psOp
+	out    []float64
 }
 
 func (f *calculator) outputs() int { return f.n }
@@ -110,31 +116,36 @@ func psParse(toks []string) (body []psOp, rest []string, ok bool) {
 }
 
 func (f *calculator) eval(in []float64) []float64 {
-	st := append([]float64{}, f.clipDomain(in)...)
-	st = psRun(f.body, st)
+	f.blocks = f.blocks[:0]
+	st := f.run(f.body, append(f.stack[:0], f.clipDomain(in)...))
+	f.stack = st[:0]
 	// The outputs are the last of what is left on the stack, in order.
-	out := make([]float64, f.n)
-	for i := 0; i < f.n; i++ {
+	f.out = zeroed(f.out, f.n)
+	for i := range f.out {
 		j := len(st) - f.n + i
 		if j >= 0 && j < len(st) {
-			out[i] = st[j]
+			f.out[i] = st[j]
 		}
 	}
-	return f.clipRange(out)
+	return f.clipRange(f.out)
 }
 
-// psRun executes a block. A step that asks for more numbers than are there is
+// run executes a block. A step that asks for more numbers than are there is
 // passed over: the program was malformed, and what it has computed so far is
 // worth more than nothing.
-func psRun(body []psOp, st []float64) []float64 {
-	// blocks holds the procedures pushed but not yet chosen between, since
-	// an if or an ifelse names them by position rather than by value.
-	var blocks [][]psOp
+func (f *calculator) run(body []psOp, st []float64) []float64 {
+	// f.blocks holds the procedures pushed but not yet chosen between, since
+	// an if or an ifelse names them by position rather than by value. A block
+	// sees only those it pushed itself, which are the ones from base up, and
+	// leaves none behind.
+	base := len(f.blocks)
+	defer func() { f.blocks = f.blocks[:base] }()
 	for _, op := range body {
 		if op.isBlock {
-			blocks = append(blocks, op.yes)
+			f.blocks = append(f.blocks, op.yes)
 			continue
 		}
+		blocks := f.blocks[base:]
 		if op.name == "#" {
 			st = psPush(st, op.number)
 			continue
@@ -142,28 +153,28 @@ func psRun(body []psOp, st []float64) []float64 {
 		switch op.name {
 		case "if":
 			if len(blocks) < 1 || len(st) < 1 {
-				blocks = nil
+				f.blocks = f.blocks[:base]
 				continue
 			}
 			cond := st[len(st)-1] != 0
 			st = st[:len(st)-1]
 			if cond {
-				st = psRun(blocks[len(blocks)-1], st)
+				st = f.run(blocks[len(blocks)-1], st)
 			}
-			blocks = blocks[:len(blocks)-1]
+			f.blocks = f.blocks[:len(f.blocks)-1]
 		case "ifelse":
 			if len(blocks) < 2 || len(st) < 1 {
-				blocks = nil
+				f.blocks = f.blocks[:base]
 				continue
 			}
 			cond := st[len(st)-1] != 0
 			st = st[:len(st)-1]
 			if cond {
-				st = psRun(blocks[len(blocks)-2], st)
+				st = f.run(blocks[len(blocks)-2], st)
 			} else {
-				st = psRun(blocks[len(blocks)-1], st)
+				st = f.run(blocks[len(blocks)-1], st)
 			}
-			blocks = blocks[:len(blocks)-2]
+			f.blocks = f.blocks[:len(f.blocks)-2]
 		default:
 			st = psApply(op.name, st)
 		}
@@ -370,8 +381,11 @@ func psRoll(st []float64) []float64 {
 	}
 	part := st[len(st)-n:]
 	j = ((j % n) + n) % n
-	rolled := append(append([]float64{}, part[n-j:]...), part[:n-j]...)
-	copy(part, rolled)
+	// Turning the whole run round and then each of its two parts is the roll,
+	// done where the numbers already are.
+	slices.Reverse(part)
+	slices.Reverse(part[:j])
+	slices.Reverse(part[j:])
 	return st
 }
 

@@ -152,15 +152,23 @@ func reach(minX, minY, maxX, maxY float64, w, h int) image.Rectangle {
 		c(math.Ceil(maxX))+1, c(math.Ceil(maxY))+1).Intersect(image.Rect(0, 0, w, h))
 }
 
-// clipToBox narrows the clip to a rectangle in the current user space.
+// clipToBox narrows the clip to a rectangle in the current user space, given by
+// two opposite corners.
+//
+// It tells the device the shape IS a rectangle, so that a form, a soft mask or a
+// pattern's cell whose box stays upright clips with four numbers. It once said
+// nothing, and each use then rasterised the box and kept a grid of it: a content
+// stream of four kilobytes that used one form over and over made a hundred
+// megabytes of them.
 func (r *renderer) clipToBox(g *gstate, box [4]float64) {
-	p := &userPath{}
+	p := &r.boxPath
+	p.reset()
 	p.moveTo(box[0], box[1])
 	p.lineTo(box[2], box[1])
 	p.lineTo(box[2], box[3])
 	p.lineTo(box[0], box[3])
 	p.closePath()
-	r.device().clipPath(g, p, g.ctm, vector.NonZero, [4]float64{}, false)
+	r.device().clipPath(g, p, g.ctm, vector.NonZero, box, true)
 }
 
 // drawImageXObject decodes an image and puts it on the page. A stencil mask

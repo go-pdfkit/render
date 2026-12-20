@@ -105,11 +105,44 @@ func (r *renderer) frame(g gstate) *gstate {
 // release returns the frame last taken.
 func (r *renderer) release() { r.framesUsed-- }
 
+// keptSegs is how many segments of storage a path may come back with and still
+// be kept for the next stream. The account counts a path only while its stream
+// runs, so what outlives that has to be small.
+const keptSegs = 64
+
+// borrowPath lends an empty path to one content stream, and returnPath gives it
+// back. A pattern runs its cell's stream thousands of times and a page its forms,
+// each needing a path no larger than the last one did. Paths are taken and
+// returned in nesting order, as frames are.
+func (r *renderer) borrowPath() *userPath {
+	if r.pathsUsed == len(r.paths) {
+		r.paths = append(r.paths, &userPath{})
+	}
+	p := r.paths[r.pathsUsed]
+	r.pathsUsed++
+	p.reset()
+	return p
+}
+
+// returnPath takes back the path last lent, without its storage when that has
+// grown past what is worth keeping.
+func (r *renderer) returnPath() {
+	r.pathsUsed--
+	p := r.paths[r.pathsUsed]
+	p.mapped = vector.Path{}
+	if cap(p.segs) > keptSegs {
+		p.segs = nil
+	}
+}
+
 // A renderer draws one page.
 type renderer struct {
 	// frames are the graphics states lent by frame(), framesUsed of them out.
 	frames     []*gstate
 	framesUsed int
+	// paths are the outlines lent by borrowPath(), pathsUsed of them out.
+	paths     []*userPath
+	pathsUsed int
 	// groups are the transparency groups open, innermost last: see rasterGroup.
 	groups []rasterGroup
 	// inCell says a tiling pattern's cell is being drawn into a bitmap: see
@@ -254,6 +287,10 @@ type renderer struct {
 	// fills with a pattern that shows the same glyph, this one allocation was
 	// 900 MB of 2.2 GB.
 	masked []float64
+
+	// boxPath is the outline of the box clipToBox is clipping to, reused from one
+	// to the next: no device keeps a path past the call that hands it over.
+	boxPath userPath
 
 	// painted records how much of each pixel has been marked, and is set only
 	// while a soft mask of the second kind is being drawn — which is the one
@@ -577,13 +614,22 @@ func (c *clip) flatten() *clip {
 // narrowRect intersects the clip with a rectangle whose coverage is worked out
 // rather than rasterised. It is narrow's twin: the same box, the same chain,
 // four numbers instead of w*h of them.
-func (r *renderer) narrowRect(g *gstate, rect vector.Rect, ox, oy, w, h int, ok bool) {
+func (r *renderer) narrowRect(g *gstate, rect *vector.Rect, ox, oy, w, h int, ok bool) {
+	wx, wy, ww, wh, _ := rect.Whole(r.img.W, r.img.H)
+	if c := g.clip; ok && c != nil && wx <= c.ox && wy <= c.oy &&
+		wx+ww >= c.ox+c.w && wy+wh >= c.oy+c.h {
+		// It covers the whole of what is already let through, so it narrows
+		// nothing: a form drawn inside itself sets the same box at every level,
+		// and a link each time would only be walked, and then composed into a
+		// grid that says what the clip below already did.
+		return
+	}
 	next, done := r.narrowBox(g, ox, oy, w, h, ok)
 	if done {
 		return
 	}
-	next.rect = &rect
-	next.wx, next.wy, next.ww, next.wh, _ = rect.Whole(r.img.W, r.img.H)
+	next.rect = rect
+	next.wx, next.wy, next.ww, next.wh = wx, wy, ww, wh
 	r.push(g, next)
 }
 
