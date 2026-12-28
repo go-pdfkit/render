@@ -3,8 +3,8 @@ github.com/andybalholm/brotli v1.3.0/go.mod h1:rzTDkvFWvIrjDXZHkuS16NPggd91W3kUS
 github.com/dsnet/compress v0.0.2-0.20230904184137-39efe44ab707 h1:2tV76y6Q9BB+NEBasnqvs7e49aEBFI8ejC89PSnWH+4=
 github.com/dsnet/compress v0.0.2-0.20230904184137-39efe44ab707/go.mod h1:qssHWj60/X5sZFNxpG4HBPDHVqxNm4DfnCKgrbZOT+s=
 github.com/dsnet/golib v0.0.0-20171103203638-1ea166775780/go.mod h1:Lj+Z9rebOhdfkVLjJ8T6VcRQv3SXugXy999NBtR9aFY=
-github.com/go-gfx/gfx v0.45.2 h1:XqvGU2kXLxp/WShbdmfbi44t6LnBZZQqlTVM2kpNS4E=
-github.com/go-gfx/gfx v0.45.2/go.mod h1:6QjAOHzxW96/SYvw833NNZ2EvHg6HlGaZgquTt28pDA=
+github.com/go-gfx/gfx v0.46.0 h1:TJ/n4ATi7c3g9oTtFdFNwt5G4DS+RiqGDHz8jMSMwoY=
+github.com/go-gfx/gfx v0.46.0/go.mod h1:6QjAOHzxW96/SYvw833NNZ2EvHg6HlGaZgquTt28pDA=
 github.com/go-images/jpeg v0.3.0 h1:i6CGNbN2YNEz8stBI0hXjN6UwVGwQ9zCh8LvFeD8fHg=
 github.com/go-images/jpeg v0.3.0/go.mod h1:3eUjtNscxUULLUH88DvMN8OKTq2C0/0AjubOjAHoHHk=
 github.com/go-images/jpeg2000 v0.14.0 h1:/nH3l5r95E7OkNZCfq7gmoDQvJzVAhmSw6rd2Ifk7jo=
@@ -13,10 +13,10 @@ github.com/go-opentype/fonts v0.14.0 h1:WHw7k9gkHT1pu9B2yyvd0FWyQqn/4NKFQoKhvMYt
 github.com/go-opentype/fonts v0.14.0/go.mod h1:od2QcmdpKo7QCqo6Jb16y4GULk+h2Hhfq6x3xfvn62Q=
 github.com/go-opentype/opentype v0.27.0 h1:5L8QXgt1FVsdLvzNf0P1mTJTW0UOKqyaea9QpiBB47E=
 github.com/go-opentype/opentype v0.27.0/go.mod h1:xzFnB0oUWXuU1AxQl0CgtQpV8iWY7f5/RRGc9diiBZs=
-github.com/go-pdfkit/pdffont v0.5.0 h1:aw2GIbCM+wtIlZE7R7vUf1dmE+f3jEti6kpeFspmRwI=
-github.com/go-pdfkit/pdffont v0.5.0/go.mod h1:+L06ARQ11LfPzSeP0MurCN+IhMInUpLPA/vYC5jsBfw=
-github.com/go-pdfkit/reader v0.23.0 h1:lqBsQ4UUhUKXdF9FBCnTgTrnNGKVY1Ai8lKl5g5WRWE=
-github.com/go-pdfkit/reader v0.23.0/go.mod h1:aNiWBqKC1okVwZejagS3vgE18gc3hTw2c5VCi1LN/Sw=
+github.com/go-pdfkit/pdffont v0.6.0 h1:xqs7I4fnPhXdaKYFB76MIpgXdObXsbxOLJUpLzsusec=
+github.com/go-pdfkit/pdffont v0.6.0/go.mod h1:suf8I3nb2pPmrqJ8U7gezNeXcm7yDbsJWXA17no9qew=
+github.com/go-pdfkit/reader v0.24.1 h1:UfNSNChI+tTgDMerSyJQ1cUup3YaGLp4pvcdH5IcXfY=
+github.com/go-pdfkit/reader v0.24.1/go.mod h1:aNiWBqKC1okVwZejagS3vgE18gc3hTw2c5VCi1LN/Sw=
 github.com/go-simd/highway v0.0.14 h1:O3HPG00qgLGlrQyYBlMGyLYsuzZrqHA4+XNptPjV5gs=
 github.com/go-simd/highway v0.0.14/go.mod h1:t5XBPxqa10Lnj0frQS7Ur0JaN+/CckEmm5HXrqBDxXA=
 github.com/google/go-cmp v0.5.5/go.mod h1:v8dTdLbMG2kIc/vJvl+f65V22dbkXbowE6jgT/gNBxE=
